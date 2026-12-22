@@ -19,7 +19,7 @@ class WaybackModule(BaseModule):
         if target.startswith("http"):
             target = urllib.parse.urlparse(target).hostname or target
 
-        target = target.replace("www.", "")
+        target = target.removeprefix("www.")
 
         self.logger.info(f"Fetching historical URLs from Wayback Machine for {target}...")
 

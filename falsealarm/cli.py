@@ -165,6 +165,10 @@ def run_scan(
     oast_server: Optional[str] = typer.Option(None, "--oast-server", help="interactsh server host (default: public oast.* servers)"),
     oast_token: Optional[str] = typer.Option(None, "--oast-token", help="interactsh server auth token"),
     crawl_pages: int = typer.Option(100, "--crawl-pages", help="crawl: maximum pages to request per site"),
+    ports: Optional[str] = typer.Option(None, "--ports", help="portscan: ports to scan, e.g. 80,443,8000-8100 or 'all'"),
+    openapi: Optional[str] = typer.Option(None, "--openapi", help="openapi: read this OpenAPI/Swagger file or URL"),
+    test_writes: bool = typer.Option(False, "--test-writes", help="Also submit discovered POST/PUT/PATCH forms and API calls. Creates and changes data: use on a test system"),
+    ignore: Optional[str] = typer.Option(None, "--ignore", help="File of accepted findings to leave out: one 'finding-id [url-pattern]' per line"),
     include_third_party_js: bool = typer.Option(False, "--include-third-party-js", help="Analyze third-party JavaScript assets (noisier)"),
     wordlist: Optional[str] = typer.Option(None, "-w", "--wordlist", help="Custom wordlist file"),
     output: Optional[str] = typer.Option(None, "-o", "--output", help="Output file path"),
@@ -214,6 +218,10 @@ def run_scan(
         "sqli_techniques": _csv(sqli_technique),
         "sqli_delay": sqli_delay if sqli_delay != 5 else None,
         "crawl_pages": crawl_pages if crawl_pages != 100 else None,
+        "ports": ports,
+        "openapi": openapi,
+        "test_writes": test_writes or None,
+        "ignore": ignore,
         "oast": oast or None,
         "oast_server": oast_server,
         "oast_token": oast_token,
@@ -377,6 +385,22 @@ async def _run_scan(
         except Exception as e:
             typer.secho(f"[!] Could not read target list: {e}", fg=typer.colors.RED)
             sys.exit(1)
+
+    from falsealarm.core.findings import load_ignored
+
+    try:
+        load_ignored(config.ignore)
+    except OSError as e:
+        typer.secho(f"[!] Could not read the ignore file: {e}", fg=typer.colors.RED)
+        sys.exit(1)
+
+    if config.data:
+        from falsealarm.core.pipeline import INPUT_CHECKS, PipelineManager
+
+        takes_body = [name for name in INPUT_CHECKS if name != "xss"]
+        if not set(takes_body) & set(PipelineManager(config).get_allowed_modules()):
+            typer.secho("[!] -d/--data is only used by " + ", ".join(takes_body) + ": add for example -m sqli,nosqli. "
+                        "(For the scan depth use --depth.)", fg=typer.colors.YELLOW, err=True)
 
     # Normalize target lists & expand CIDR notation if present
     import ipaddress

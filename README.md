@@ -5,7 +5,7 @@
   <p><strong>Web reconnaissance and vulnerability detection for authorized pentests and bug bounty work.</strong></p>
 
   <p>
-    <a href="https://pypi.org/project/falsealarm/"><img src="https://img.shields.io/badge/pypi-v1.7.0-2563eb?style=for-the-badge&logo=pypi&logoColor=white" alt="PyPI version"></a>
+    <a href="https://pypi.org/project/falsealarm/"><img src="https://img.shields.io/badge/pypi-v1.8.0-2563eb?style=for-the-badge&logo=pypi&logoColor=white" alt="PyPI version"></a>
     <a href="https://pypi.org/project/falsealarm/"><img src="https://img.shields.io/pypi/dm/falsealarm?style=for-the-badge&color=8b5cf6&label=downloads" alt="PyPI downloads"></a>
     <a href="https://github.com/reikageisme/falsealarm/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/reikageisme/falsealarm/ci.yml?branch=main&style=for-the-badge&label=tests" alt="CI status"></a>
     <a href="#license"><img src="https://img.shields.io/badge/license-MIT-16a34a.svg?style=for-the-badge" alt="License"></a>
@@ -40,26 +40,31 @@ your report with noise.
 **Why use it**
 
 - **Point it at a home page.** It crawls the site and reads the API out of the
-  JavaScript, then tests the parameters it found. You do not have to list URLs.
-- **Findings you can trust.** Injection findings are re-verified, and XSS counts
-  only when the parsed page proves it.
+  JavaScript or the OpenAPI document, then tests the inputs it found. You do not
+  have to list URLs.
+- **Findings you can trust.** Injection findings are repeated in an irregular
+  order before they are reported, and 16 odd but safe sites in the test suite
+  must stay free of findings.
 - **Careful by default.** 30 requests per second, no log-out or delete links, no
   submitting unknown forms, and your session never leaves the target.
 - **One command to a report** you can hand over: HTML, Markdown, SARIF or JSON.
 
-## What's new in v1.7.0
+## What's new in v1.8.0
 
-- **Crawler and XSS detection.** `crawl` finds pages, parameters and forms for the
-  injection checks; `xss` finds reflected cross-site scripting.
-- **Security fix.** Since v1.3.0, `-H` and `-b` values were also sent to `crt.sh`
-  and `web.archive.org`. **If you ran `-A`, `--depth deep`, `subdomain` or
-  `wayback` with them, revoke those sessions and tokens.**
-- **`-T auto`** detects the technology first and runs only the templates that fit,
-  for example about 2,000 instead of 9,500 on a site with no known platform.
-- **Ctrl+C keeps your results.** The scan stops, prints and saves what it found,
-  and `--resume` continues from there.
-- **SARIF lists problems only**, and favicon hashes now match Shodan's.
-- Redirects no longer leave `--scope`.
+- **Stays on your target.** Earlier versions could put test payloads into forms
+  that post to another company's site, and could treat a look-alike domain as a
+  subdomain. **Update before your next scan.**
+- **Two new checks**: `lfi` (path traversal) and `cmdi` (OS command injection),
+  both reported only on proof.
+- **Tests the API, not only the pages.** `openapi` reads Swagger and OpenAPI
+  documents. REST paths such as `/books/{id}` and JSON logins are tested
+  automatically.
+- **Finds more SQL injection.** Blind injection in quoted values, brackets and
+  `LIKE` searches was missed before.
+- **Fewer false alarms.** Sites with alternating servers, random content, rate
+  limits or sporadic errors no longer look vulnerable.
+- **Reports you can act on.** Each finding has a `curl` command to repeat it, how
+  to fix it, and its CWE. `--ignore` leaves out findings you have accepted.
 
 Everything else is in the [changelog](https://github.com/reikageisme/falsealarm/blob/main/CHANGELOG.md).
 
@@ -72,7 +77,7 @@ falsealarm scan -u https://target.example --depth deep -T auto --html report.htm
 ```
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/reikageisme/falsealarm/main/assets/demo.svg" alt="Terminal summary: four critical and four medium findings, each with its location and evidence" width="900">
+  <img src="https://raw.githubusercontent.com/reikageisme/falsealarm/main/assets/demo.svg" alt="Terminal summary: critical, medium and info findings, each with its location and evidence" width="900">
 </p>
 <p align="center"><em>The bundled test lab, scanned from its home page.</em></p>
 
@@ -130,31 +135,34 @@ Pick modules with `-m name,name`, or a profile:
 |---|---|
 | `-q` | `httpprobe`, `ssl` |
 | *(default)* | the above, `tech`, `vulnscan`, `cors`, `favicon` |
-| `--depth deep` | the above, `crawl`, `js_analysis`, `sqli`, `nosqli`, `ssti`, `xss`, `openredirect`, `dirfuzz`, `wayback`, `websocket`, `graphql` |
+| `--depth deep` | the above, `crawl`, `js_analysis`, `openapi`, `sqli`, `nosqli`, `ssti`, `xss`, `lfi`, `cmdi`, `openredirect`, `dirfuzz`, `wayback`, `websocket`, `graphql` |
 | `-A` | all modules, adding `dns`, `subdomain`, `portscan` |
 
 | Module | What it does |
 |---|---|
 | `dns` | DNS records, SPF, DMARC, DKIM and zone-transfer check |
 | `subdomain` | crt.sh lookup plus DNS brute force with wildcard filtering |
-| `portscan` | TCP connect scan of common ports, or your own list (`ports:` in a profile) |
+| `portscan` | TCP connect scan of common ports, or your own list (`--ports 80,8000-8100`) |
 | `httpprobe` | Live HTTP services, titles, servers, redirects |
-| `ssl` | TLS certificate, HTTPS redirect and security headers |
+| `ssl` | TLS certificate and its expiry, HTTPS redirect, security headers, session cookie flags |
 | `tech` | Frameworks, CMS, servers, WAF and CDN |
 | `vulnscan` | Nuclei-compatible HTTP templates |
 | `dirfuzz` | Paths and `FUZZ` parameters, with catch-all and rate-limit filtering |
-| `crawl` | Pages, parameters and forms, by following links (GET only) |
+| `crawl` | Pages, parameters and forms, from links, `robots.txt` and the sitemap (GET only) |
 | `js_analysis` | API endpoints and hardcoded secrets in JavaScript, including lazy chunks |
-| `wayback` | Archived URLs |
+| `openapi` | Endpoints listed in OpenAPI 3 and Swagger 2 documents |
+| `wayback` | Archived URLs; those with parameters are tested |
 | `cors` | Origin reflection, null origin and credentialed misconfigurations |
 | `openredirect` | Redirect parameters such as `next`, including `//host` and `/\host` forms |
 | `xss` | Reflected XSS in HTML, attributes, URLs and scripts |
 | `graphql` | GraphQL endpoints and exposed introspection |
-| `websocket` | WebSocket endpoints |
+| `websocket` | WebSocket endpoints, and whether other sites may connect with your session |
 | `favicon` | Favicon hashes for asset pivoting |
 | `sqli` | SQL injection: error, boolean, time based, and login bypass |
 | `nosqli` | NoSQL operator and `$where` injection, and login bypass |
 | `ssti` | Template injection in Jinja2, Twig, Freemarker, ERB, Velocity and others |
+| `lfi` | Path traversal, proven by the content of a system file |
+| `cmdi` | OS command injection, proven by a calculation; blind checks with `--depth deep` |
 
 ## Usage
 
@@ -171,18 +179,27 @@ falsealarm scan -u https://app.example.com -m httpprobe,js_analysis
   <img src="https://raw.githubusercontent.com/reikageisme/falsealarm/main/assets/api-discovery.svg" alt="API endpoints recovered from a JavaScript bundle with method, URL and fields, and the command to test the login API" width="900">
 </p>
 
-`js_analysis` only downloads JavaScript. When an injection module runs too, GET
-endpoints with parameters are tested; POST, PUT and DELETE calls are only listed.
-An API on another domain is listed with a reminder to check your scope.
+If the API has an OpenAPI or Swagger document, `openapi` finds it at the usual
+places, or you can name it:
+
+```bash
+falsealarm scan -u https://app.example.com -m openapi,sqli,nosqli,lfi --openapi openapi.yaml
+```
+
+When an injection module runs too, GET endpoints with input (query parameters and
+path values) and login calls are tested. Other POST, PUT and PATCH calls are only
+listed, because sending them can change data. On a test system, `--test-writes`
+includes them; DELETE is never sent. An API on another domain is listed with a
+reminder to check your scope, and not tested.
 
 ### Test for injection
 
 ```bash
 # Crawl a site and test every parameter found
-falsealarm scan -u https://app.example.com -m crawl,sqli,nosqli,ssti,xss,openredirect
+falsealarm scan -u https://app.example.com -m crawl,openapi,sqli,nosqli,ssti,xss,lfi,cmdi
 
 # One URL: its parameters and the forms on the page
-falsealarm scan -u "https://app.example.com/item?id=1" -m sqli,nosqli,ssti,xss
+falsealarm scan -u "https://app.example.com/item?id=1" -m sqli,nosqli,ssti,xss,lfi,cmdi
 
 # JSON API: each field is tested, including login bypass
 falsealarm scan -u https://app.example.com/api/auth/login -m sqli,nosqli \
@@ -196,9 +213,10 @@ falsealarm scan -u "https://app.example.com/search?q=x" -m sqli \
 The crawler reads up to 100 pages (`--crawl-pages`). It never follows links that
 log out or delete, and it lists POST forms without submitting them, except login
 forms, which are tried with invalid accounts and bypass payloads. Naming a URL
-yourself tests every form on that page.
+yourself tests every form on that page, but never a form that posts to another
+site.
 
-`-d` works with `sqli` and `nosqli`. Stored and DOM-based XSS are not detected.
+`-d` works with every injection module except `xss`. Stored and DOM-based XSS are not detected.
 These modules detect; to demonstrate impact, continue with `sqlmap` or `tplmap`.
 
 ### Run nuclei templates
@@ -244,6 +262,9 @@ and URL prefixes. It filters your targets, every host the scan discovers, and
 redirects. `-H` and `-b` values are sent only to the target's own site and to the
 hosts in `--scope`, never to services such as `crt.sh`.
 
+With `--proxy`, all web requests go through the proxy. `portscan` and `dns` cannot
+use one and connect directly, so leave them out if your address must stay hidden.
+
 ### Rate and load
 
 The default is 30 requests per second. Behind a CDN, or on a small server, go
@@ -282,7 +303,7 @@ lists every option.
 
 | Option | Output |
 |---|---|
-| `--html report.html` | One self-contained file: filterable findings, assets and API endpoints |
+| `--html report.html` | One self-contained file: findings with `curl` commands and fixes, assets, API endpoints |
 | `--report report.md` | Markdown handoff with a manual testing queue |
 | `-o out.json -f json` | Raw data; also `jsonl`, `csv`, `txt`, and `sarif` (findings only) |
 | `--fail-on high` | Exit code `2` if a finding is at least this severe |
@@ -297,6 +318,15 @@ lists every option.
 - run: |
     falsealarm scan -u "$STAGING_URL" -m httpprobe,vulnscan \
       -T auto -o falsealarm.sarif -f sarif --fail-on high
+```
+
+Findings you have reviewed and accepted can be left out of every report. List
+them in a file, one finding ID per line with an optional URL pattern, and pass
+`--ignore accepted.txt`. The summary still says how many were left out.
+
+```text
+cookie-flags                                    # accepted everywhere
+xss-html   https://staging.example.com/old/*    # being removed
 ```
 
 A clean scan does not prove an application is secure. Authorization, business

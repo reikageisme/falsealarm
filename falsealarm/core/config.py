@@ -63,6 +63,12 @@ class ScanConfig:
     oast_token: str | None = None
     oast_wait: int = 6
     # explicit request body for injection (-d/--data), e.g. a JSON login API
+    # OpenAPI/Swagger file or URL to read instead of looking for one
+    openapi: str | None = None
+    # also submit discovered POST/PUT/PATCH forms and API calls
+    test_writes: bool = False
+    # file of accepted findings to leave out of every report
+    ignore: str | None = None
     # pages the crawler may request per site
     crawl_pages: int = 100
     # cap on archived URLs fetched from the Wayback Machine CDX API

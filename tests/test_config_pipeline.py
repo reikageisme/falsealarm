@@ -77,11 +77,14 @@ def test_all_selects_every_discovered_module_name():
         "favicon",
         "graphql",
         "crawl",
+        "openapi",
         "openredirect",
         "sqli",
         "ssti",
         "nosqli",
         "xss",
+        "lfi",
+        "cmdi",
     ]
 
 
@@ -105,7 +108,7 @@ def test_all_profile_matches_auto_discovered_modules():
     for _, module_name, _ in pkgutil.iter_modules(modules_pkg.__path__, prefix):
         module = importlib.import_module(module_name)
         for _, cls in inspect.getmembers(module, inspect.isclass):
-            if issubclass(cls, BaseModule) and cls is not BaseModule:
+            if issubclass(cls, BaseModule) and cls is not BaseModule and cls.name:
                 discovered.add(cls.name)
 
     config = ScanConfig(target="example.com", modules=["all"])

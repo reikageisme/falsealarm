@@ -42,7 +42,8 @@ async def _scan(tmp_path, modules: list[str]):
 
 @pytest.fixture(scope="module")
 def scan(tmp_path_factory):
-    modules = ["httpprobe", "crawl", "js_analysis", "openredirect", "sqli", "nosqli", "ssti", "xss"]
+    modules = ["httpprobe", "crawl", "js_analysis", "openredirect", "sqli", "nosqli", "ssti", "xss", "lfi", "cmdi",
+               "openapi", "cors", "websocket", "ssl"]
     return asyncio.run(_scan(tmp_path_factory.mktemp("lab"), modules))
 
 
@@ -59,6 +60,15 @@ def test_every_planted_vulnerability_is_found_and_nothing_else(scan):
         ("xss-html", "/search"),
         ("xss-attribute", "/attr"),
         ("xss-script", "/script"),
+        ("sqli-boolean", "/member"),  # quoted value, errors hidden
+        ("sqli-boolean", "/api/books/{param}"),  # REST path, from the API description
+        ("sqli-auth-bypass", "/api/login"),  # JSON login
+        ("xss-html", "/note"),  # reachable only through robots.txt
+        ("lfi-path-traversal", "/file"),
+        ("cmdi-output", "/ping"),
+        ("cors-misconfig", "/api/books"),
+        ("cookie-flags", ""),
+        ("api-docs-exposed", "/openapi.json"),
     }
 
 
@@ -68,6 +78,8 @@ def test_scan_does_not_change_state(scan):
     assert ("GET", "/logout") not in paths and ("GET", "/account/delete") not in paths
     assert ("POST", "/contact/send") not in paths  # unknown POST form: listed, not submitted
     assert ("GET", "/files/logo.png") not in paths
+    assert ("POST", "/api/orders") not in paths
+    assert not any(method == "DELETE" for method, _ in paths)
 
 
 def test_crawler_is_bounded(scan):
@@ -82,4 +94,5 @@ def test_crawler_is_bounded(scan):
 def test_same_form_is_tested_once(scan):
     _, _, hits = scan
     baseline = Counter(path for method, path in hits if method == "POST" and path == "/signin")
-    assert 0 < baseline["/signin"] < 120
+    # Six modules use the form; it would be twice as many if each page it is on counted.
+    assert 0 < baseline["/signin"] < 200

@@ -8,9 +8,8 @@ from typing import Any
 from urllib.parse import urljoin, urlparse
 
 from falsealarm.core.similarity import calculate_signature, is_similar
-from falsealarm.core.utils import get_data_path
+from falsealarm.core.utils import changes_state, get_data_path
 from falsealarm.modules.base import BaseModule, ModuleResult
-from falsealarm.modules.crawl import changes_state
 
 
 def is_baseline_match(

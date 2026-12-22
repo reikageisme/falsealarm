@@ -307,6 +307,7 @@ class AsyncEngine:
                             "headers": dict(response.headers),
                             # dict() above keeps only one Set-Cookie header.
                             "cookies": list(response.cookies),
+                            "set_cookies": response.headers.getall("Set-Cookie", []),
                             "body": body,
                             "content_length": len(body),
                             "title": title,
@@ -327,6 +328,11 @@ class AsyncEngine:
                     # If we got a valid response (even 4xx/5xx), don't retry network loop
                     break
 
+            except aiohttp.TooManyRedirects:
+                # A redirect loop is an answer: asking again gives the same one.
+                self.stats.errors += 1
+                result["error"] = "too_many_redirects"
+                break
             except (asyncio.TimeoutError, aiohttp.ClientConnectorError, aiohttp.ClientError) as e:
                 # Report failure to rate limiter
                 if self._rate_limiter:
@@ -351,6 +357,34 @@ class AsyncEngine:
                 result["error"] = f"unknown_error: {type(e).__name__}: {e}"
                 break
 
+        return result
+
+    async def websocket(self, url: str, origin: str | None = None) -> dict:
+        """Try a WebSocket handshake: ``{"open", "status", "message"}``."""
+        result = {"open": False, "status": 0, "message": ""}
+        if not self._scope.allows(url):
+            return result
+        if not self._started:
+            await self.start()
+        await self._rate_limiter.acquire(host=urlparse(url).hostname or "")
+        self.stats.requests += 1
+        headers = dict(self._auth_headers) if self._may_authenticate(url) else {}
+        proxy = self._proxy_manager.get_proxy_for_aiohttp() if self._proxy_manager else None
+        try:
+            # The session's own timeout covers the handshake.
+            async with self._session.ws_connect(url, headers=headers, proxy=proxy, ssl=False, origin=origin) as ws:
+                result.update(open=True, status=101)
+                try:
+                    first = await ws.receive(timeout=2)
+                    if first.type in (aiohttp.WSMsgType.TEXT, aiohttp.WSMsgType.BINARY):
+                        text = first.data if isinstance(first.data, str) else first.data.decode("utf-8", "replace")
+                        result["message"] = text[:200]
+                except asyncio.TimeoutError:
+                    pass
+        except aiohttp.WSServerHandshakeError as e:
+            result["status"] = e.status
+        except (aiohttp.ClientError, asyncio.TimeoutError, OSError):
+            pass
         return result
 
     async def batch_request(

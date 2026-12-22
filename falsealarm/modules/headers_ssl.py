@@ -1,4 +1,5 @@
 import asyncio
+import re
 import socket
 import ssl
 from typing import Any
@@ -28,6 +29,7 @@ class HeadersSSLModule(BaseModule):
             response = await self.engine.get(target, allow_redirects=False)
             if not response.get("error"):
                 headers = response.get("headers", {})
+                results.extend(self._weak_cookies(target, parsed.scheme, response.get("set_cookies") or []))
                 if parsed.scheme == "http":
                     location = next(
                         (v for k, v in headers.items() if k.lower() == "location"),
@@ -70,7 +72,9 @@ class HeadersSSLModule(BaseModule):
             self.logger.debug(f"Headers analysis failed: {e}")
 
         # 2. Analyze SSL Certificate (if HTTPS)
-        if port == 443 or parsed.scheme == "https":
+        if self.config.proxy or self.config.proxy_file:
+            self.logger.warning("The TLS certificate check connects directly, so it is skipped when a proxy is set.")
+        elif port == 443 or parsed.scheme == "https":
             ssl_info = await self._get_ssl_cert(hostname, port)
             if ssl_info:
                 stats["ssl_valid"] = bool(ssl_info.get("valid"))
@@ -81,6 +85,22 @@ class HeadersSSLModule(BaseModule):
                 })
 
         return self._make_result(target, results, stats)
+
+    @staticmethod
+    def _weak_cookies(target: str, scheme: str, set_cookies: list[str]) -> list[dict[str, Any]]:
+        """Session cookies that miss a flag. Other cookies are often meant to be readable."""
+        weak = []
+        for raw in set_cookies:
+            name = raw.split("=", 1)[0].strip()
+            flags = {part.split("=")[0].strip().lower() for part in raw.split(";")[1:]}
+            if not re.search(r"sess|sid$|auth|jwt|(?:access|refresh|id)_?token|remember", name, re.I) \
+                    or re.search(r"csrf|xsrf", name, re.I):
+                continue
+            expected = ["HttpOnly", "SameSite"] + (["Secure"] if scheme == "https" else [])
+            missing = [flag for flag in expected if flag.lower() not in flags]
+            if missing:
+                weak.append({"type": "cookie_flags", "target": target, "cookie": name, "missing": missing})
+        return weak
 
     async def _get_ssl_cert(self, hostname: str, port: int) -> dict[str, Any]:
         """Fetch SSL certificate information asynchronously using thread execution."""

@@ -6,7 +6,7 @@ import html
 import pytest
 
 from falsealarm.core.injection.xss import detect_reflected_xss
-from falsealarm.core.js_endpoints import testable_urls as js_targets
+from falsealarm.core.js_endpoints import safe_calls
 from falsealarm.modules.crawl import changes_state, shape
 
 
@@ -61,9 +61,18 @@ def test_shape_groups_pages_that_differ_only_in_data():
 def test_only_safe_api_calls_become_targets():
     call = {"external": False, "body": [], "params": []}
     items = [{"api_calls": [
-        {**call, "method": "GET", "url": "https://a.test/api/p/{param}", "params": ["q", "page"]},
+        {**call, "method": "GET", "url": "https://a.test/api/p/{param}"},
+        {**call, "method": "GET", "url": "https://a.test/api/q", "params": ["q", "page"]},
         {**call, "method": "GET", "url": "https://a.test/api/me"},
         {**call, "method": "DELETE", "url": "https://a.test/api/x", "params": ["id"]},
+        {**call, "method": "POST", "url": "https://a.test/api/orders", "body": ["item"]},
+        {**call, "method": "POST", "url": "https://a.test/api/pay", "body": ["card"]},
+        {**call, "method": "POST", "url": "https://a.test/api/login", "body": ["user", "password"], "login": True},
         {**call, "method": "GET", "url": "https://b.test/api", "params": ["q"], "external": True},
     ]}]
-    assert js_targets(items) == ["https://a.test/api/p/1?q=1&page=1"]
+
+    def sent(**kwargs):
+        return {(c["method"], c["url"].rsplit("/", 1)[1]) for c in safe_calls(items, **kwargs)}
+
+    assert sent() == {("GET", "{param}"), ("GET", "q"), ("POST", "login")}
+    assert sent(writes=True) == sent() | {("POST", "orders")}  # still no DELETE, and nothing that pays

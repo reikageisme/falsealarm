@@ -52,7 +52,7 @@ Current depth profiles are:
 | --- | --- | --- |
 | `-q` / `--depth quick` | `httpprobe`, `ssl` | Small HTTP/TLS baseline |
 | default / `--depth normal` | quick plus `tech`, `vulnscan`, `cors`, `favicon` | Active web assessment |
-| `--depth deep` | normal plus `dirfuzz`, `websocket`, `js_analysis`, `wayback`, `graphql`, `openredirect`, `crawl`, `sqli`, `nosqli`, `ssti`, `xss` | Broad application mapping |
+| `--depth deep` | normal plus `dirfuzz`, `websocket`, `js_analysis`, `wayback`, `graphql`, `openredirect`, `crawl`, `openapi`, `sqli`, `nosqli`, `ssti`, `xss`, `lfi`, `cmdi` | Broad application mapping |
 | `-A` / `--depth insane` | deep plus `dns`, `subdomain`, `portscan` | Full active reconnaissance |
 
 `vulnscan` runs nuclei HTTP templates: `falsealarm templates update`, then
@@ -60,8 +60,8 @@ Current depth profiles are:
 `-T ~/.falsealarm/nuclei-templates/http` with `--tags`, `-s/--severity`,
 `--exclude-tags`. Check coverage with `falsealarm templates validate <dir>`.
 
-`sqli`, `nosqli` and `ssti` detect SQL / NoSQL / template injection on query
-params, forms, and explicit request bodies (`-d/--data`, JSON login APIs
+`sqli`, `nosqli`, `ssti`, `lfi` and `cmdi` detect SQL / NoSQL / template / command
+injection and path traversal on query params, REST path values, forms, and explicit request bodies (`-d/--data`, JSON login APIs
 included — NoSQL `{$ne:null}` and SQL tautology auth-bypass); each hit is
 re-verified. They are detectors — hand confirmed findings to sqlmap / tplmap.
 `vulnscan --oast` enables interactsh out-of-band templates (needs
@@ -73,6 +73,10 @@ re-verified. They are detectors — hand confirmed findings to sqlmap / tplmap.
 `crawl` (GET only, `--crawl-pages`) feeds pages with parameters and login pages to
 the injection modules; use `-m crawl,sqli,xss` to test a whole site. Credentials
 given with `-H`/`-b` are sent only to the target site and hosts in `--scope`.
+`openapi` and `js_analysis` feed API endpoints the same way (`--openapi FILE|URL`).
+Never add `--test-writes` unless the user confirms the target is a test system: it
+sends POST/PUT/PATCH requests that change data. `--ignore FILE` hides accepted
+findings (`finding-id [url-pattern]` per line). `portscan` and `dns` bypass `--proxy`.
 
 Use `-m name1,name2` when the user needs an exact module set. FalseAlarm
 auto-discovers installed modules, so prefer `modules` output over a memorized
@@ -130,8 +134,8 @@ success: report the CLI result.
 
 ## AI triage
 
-The current implementation uses Gemini only, via `GEMINI_API_KEY` and optional
-`GEMINI_MODEL`, even though some prose documentation mentions other providers.
+Uses any OpenAI-compatible endpoint (`FALSEALARM_LLM`, `LLM_API_KEY`,
+`LLM_API_BASE`), otherwise Gemini (`GEMINI_API_KEY`, optional `GEMINI_MODEL`).
 Run `--ai-triage` only when the user has approved sending scan data to that
 external model. Explain what data leaves the environment and redact sensitive
 content where required.

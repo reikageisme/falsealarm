@@ -385,6 +385,8 @@ class TemplateExecutor:
             item["tags"] = tags
         if info.get("description"):
             item["description"] = str(info["description"]).strip()[:500]
+        if info.get("remediation"):
+            item["remediation"] = str(info["remediation"]).strip()[:500]
         refs = info.get("reference")
         if refs:
             item["reference"] = refs if isinstance(refs, list) else [str(refs)]

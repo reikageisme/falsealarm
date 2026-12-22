@@ -25,11 +25,19 @@ from rich.live import Live
 from rich.panel import Panel
 from rich.progress_bar import ProgressBar
 from rich.spinner import Spinner
-from rich.table import Table
+from rich.table import Table as _RichTable
 from rich.text import Text
 
 from falsealarm.core.findings import SEVERITY_ORDER, Finding, collect_findings
 from falsealarm.core.js_endpoints import collect_api_calls
+
+
+class Table(_RichTable):
+    """A table that prints strings as they are. Rich reads "[/x]" and ":x:" as formatting."""
+
+    def add_row(self, *cells: Any, **kwargs: Any) -> None:
+        super().add_row(*(Text(c) if isinstance(c, str) else c for c in cells), **kwargs)
+
 
 # --------------------------------------------------------------------------- #
 # Theme
@@ -359,7 +367,7 @@ def print_api_calls(console: Console, items: list[dict]) -> None:
     calls = collect_api_calls(items)
     if not calls:
         return
-    table = _table("API endpoints found in JavaScript", ("method", {"no_wrap": True, "style": "bold cyan"}), ("url", _URL),
+    table = _table("API endpoints", ("method", {"no_wrap": True, "style": "bold cyan"}), ("url", _URL),
                    ("fields", {"overflow": "fold", "ratio": 2}))
     for c in calls[:MAX_ROWS]:
         url = Text(c["url"])
@@ -405,6 +413,9 @@ def _view_ssl(items: list[dict]) -> Table:
             ok = i.get("secure")
             t.add_row("https redirect", str(i.get("target", "")),
                       Text("yes" if ok else "no — plain HTTP served", style="green" if ok else "yellow"))
+        elif kind == "cookie_flags":
+            t.add_row("cookie", str(i.get("target", "")),
+                      Text(f"{i.get('cookie')} lacks {', '.join(i.get('missing') or [])}", style="yellow"))
     return t
 
 
@@ -445,10 +456,11 @@ VIEWS: dict[str, Callable[[list[dict]], Table]] = {
     "favicon": _view_favicon,
 }
 # Modules whose output is fully represented in the findings table.
-FINDING_ONLY = {"vulnscan", "openredirect", "sqli", "ssti", "nosqli", "xss"}
+FINDING_ONLY = {"vulnscan", "openredirect", "sqli", "ssti", "nosqli", "xss", "lfi", "cmdi"}
 
 
 def print_module_views(console: Console, results: dict[str, Any]) -> None:
+    api_shown = False
     for module, payload in results.items():
         if module in FINDING_ONLY or not isinstance(payload, dict):
             continue
@@ -456,8 +468,12 @@ def print_module_views(console: Console, results: dict[str, Any]) -> None:
         if not items:
             continue
         shown, hidden = items[:MAX_ROWS], max(0, len(items) - MAX_ROWS)
-        if module == "js_analysis":
-            print_api_calls(console, items)
+        if module in ("js_analysis", "openapi") and not api_shown:
+            api_shown = True
+            print_api_calls(console, [i for name in ("js_analysis", "openapi")
+                                      for i in (results.get(name) or {}).get("data") or []])
+        if module == "openapi":
+            continue
         view = VIEWS.get(module)
         table = view(shown) if view else _view_generic(module, shown)
         if table is None or not table.row_count:
@@ -534,11 +550,15 @@ def print_summary(
         grid.add_row("modules", modules)
     if stats is not None:
         elapsed = duration if duration is not None else stats.elapsed
-        traffic = (f"{stats.requests:,} requests · {stats.requests / max(elapsed, 1e-6):,.0f} req/s · "
+        speed = f"{stats.requests / elapsed:,.0f} req/s · " if elapsed >= 1 else ""  # meaningless for an instant
+        traffic = (f"{stats.requests:,} requests · {speed}"
                    f"{human_bytes(stats.bytes)} · {human_duration(elapsed)}")
         if stats.errors:
             traffic += f" · {stats.errors:,} errors"
         grid.add_row("traffic", traffic)
+    ignored = len(collect_findings(results, include_ignored=True)) - len(findings)
+    if ignored:
+        grid.add_row("ignored", Text(f"{ignored} accepted in the --ignore file", style="dim"))
     outs = [o for o in outputs if o]
     if outs:
         grid.add_row("saved", Text(" · ".join(outs), style="bold"))
@@ -547,14 +567,14 @@ def print_summary(
 
     worst = findings[0].severity if findings else None
     border = {"critical": "red", "high": "red", "medium": "yellow", "low": "green"}.get(worst or "", "cyan")
-    console.print(Panel(grid, title=f"[bold]summary[/bold] [dim]{target}[/dim]", title_align="left",
+    console.print(Panel(grid, title=Text.assemble(("summary", "bold"), " ", (target, "dim")), title_align="left",
                         border_style=border, box=box.ROUNDED))
     if findings:
         console.print(findings_table(findings))
         if len(findings) > 50:
             console.print(Text(f"  … {len(findings) - 50} more findings — use --report or --html", style="dim"))
     if not outs:
-        console.print(Text("  tip: add --html report.html for a shareable report, -o results.json for raw data",
+        console.print(Text("  tip: --html report.html adds how to reproduce and fix each finding, -o results.json has the raw data",
                            style="dim"))
     console.print()
     return findings

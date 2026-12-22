@@ -133,6 +133,10 @@ falsealarm scan -u "https://app.example.com/s?q=x" -m sqli --sqli-technique erro
 | `--sqli-technique` | `error,boolean,time` (default: error,boolean; +time on `--depth deep`). |
 | `--sqli-delay` | Seconds for time-based probes. |
 | `-X, --method` / `-d, --data` | Inject into an explicit request body (JSON or form), e.g. a JSON login API. |
+| `--openapi` | OpenAPI/Swagger file or URL for the `openapi` module, instead of looking for one. |
+| `--test-writes` | Also send discovered POST/PUT/PATCH forms and calls. Changes data: test systems only. |
+| `--ports` | Ports for `portscan`: `80,443,8000-8100` or `all`. |
+| `--ignore` | File of accepted findings: `finding-id [url-pattern]` per line. |
 | `--oast` | Enable out-of-band (interactsh) testing for `vulnscan`. |
 | `--oast-server` / `--oast-token` | Use a self-hosted interactsh server. |
 
@@ -140,6 +144,12 @@ falsealarm scan -u "https://app.example.com/s?q=x" -m sqli --sqli-technique erro
 # NoSQL injection (operator injection + login bypass) and SSTI
 falsealarm scan -u "https://app.example.com/item?id=1" -m nosqli
 falsealarm scan -u "https://app.example.com/page?name=x" -m ssti
+
+# Path traversal and OS command injection
+falsealarm scan -u "https://app.example.com/download?file=a.pdf" -m lfi,cmdi
+
+# Every endpoint of a documented API
+falsealarm scan -u https://app.example.com -m openapi,sqli,nosqli,lfi,cmdi --openapi openapi.yaml
 
 # Out-of-band (interactsh) templates for blind SSRF/RCE/XXE
 pip install 'falsealarm[oast]'
@@ -153,7 +163,7 @@ falsealarm scan -u "https://app.example.com/api/auth/login" -m sqli,nosqli \
   -d '{"email":"a@b.com","password":"x"}'
 ```
 
-`sqli`, `nosqli` and `ssti` are **detectors**: hand confirmed findings to
+`sqli`, `nosqli`, `ssti`, `lfi` and `cmdi` are **detectors**: hand confirmed findings to
 `sqlmap` / `tplmap`. `--oast` only reports when the target actually calls back.
 User defaults live in `~/.falsealarm/config.yaml` (`falsealarm config init`).
 

@@ -30,6 +30,8 @@ class DNSEnumModule(BaseModule):
         # hostname, otherwise every lookup fails and the module reports no records.
         target = self._hostname(target)
         self.logger.module_header(f"DNS Enumeration: {target}")
+        if self.config.proxy or self.config.proxy_file:
+            self.logger.warning("dns asks name servers directly: it does not use the proxy.")
 
         records = []
         stats = {

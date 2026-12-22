@@ -2,6 +2,7 @@ import asyncio
 from typing import Any
 from urllib.parse import urlparse
 
+from falsealarm.core.utils import parse_ports
 from falsealarm.modules.base import BaseModule, ModuleResult
 
 
@@ -13,7 +14,8 @@ class PortScanModule(BaseModule):
     TOP_PORTS = [
         21, 22, 23, 25, 53, 80, 110, 111, 135, 139, 143, 443, 445,
         993, 995, 1723, 3306, 3389, 5900, 8080, 8443, 27017, 6379,
-        11211, 9200, 5432, 1433, 1521, 8000, 8008, 8888
+        11211, 9200, 5432, 1433, 1521, 8000, 8008, 8888,
+        3000, 5000, 5601, 8081, 9000, 9090, 9443, 10443
     ]
 
     async def run(self, target: str) -> ModuleResult:
@@ -35,16 +37,13 @@ class PortScanModule(BaseModule):
         # Determine ports to scan
         ports_to_scan = self.TOP_PORTS
         if self.config.ports:
-            try:
-                if "-" in self.config.ports:
-                    start, end = map(int, self.config.ports.split("-"))
-                    ports_to_scan = list(range(start, end + 1))
-                elif self.config.ports == "all":
-                    ports_to_scan = list(range(1, 65536))
-                else:
-                    ports_to_scan = [int(p) for p in self.config.ports.split(",")]
-            except ValueError:
-                self.logger.warning(f"Invalid ports format '{self.config.ports}'. Using default top ports.")
+            ports_to_scan = list(range(1, 65536)) if self.config.ports == "all" else [
+                p for p in parse_ports(self.config.ports) if 0 < p < 65536]
+            if not ports_to_scan:
+                self.logger.warning(f"No valid port in '{self.config.ports}'. Using the common ports.")
+                ports_to_scan = self.TOP_PORTS
+        if self.config.proxy or self.config.proxy_file:
+            self.logger.warning("portscan connects directly: it does not use the proxy.")
 
         self.logger.info(f"Scanning {len(ports_to_scan)} TCP ports on {target}...")
         if edge_provider:

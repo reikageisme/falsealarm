@@ -36,11 +36,15 @@ class ScopeGuard:
     def active(self) -> bool:
         return bool(self.include or self.exclude)
 
-    def _match_rule(self, target: str, rule: str) -> bool:
+    def _match_rule(self, target: str, rule: str, exclude: bool = False) -> bool:
         host = _host_of(target)
         # URL-prefix rule
         if "://" in rule:
-            return target.rstrip("/").startswith(rule.rstrip("/"))
+            prefix, url = rule.rstrip("/"), target.rstrip("/")
+            if exclude:  # when in doubt leave it out: ".../logout" also excludes ".../logout.php"
+                return url.startswith(prefix)
+            # ".../api" covers ".../api/x", not ".../apikeys" or "example.com.evil.net".
+            return url == prefix or url.startswith((f"{prefix}/", f"{prefix}?", f"{prefix}#"))
         # CIDR rule
         if "/" in rule:
             try:
@@ -60,7 +64,7 @@ class ScopeGuard:
     def allows(self, target: str) -> bool:
         if not target:
             return False
-        if any(self._match_rule(target, r) for r in self.exclude):
+        if any(self._match_rule(target, r, exclude=True) for r in self.exclude):
             return False
         if self.include:
             return any(self._match_rule(target, r) for r in self.include)

@@ -9,6 +9,10 @@ import re
 from html.parser import HTMLParser
 from urllib.parse import urlencode, urljoin, urlparse, urlunparse
 
+from falsealarm.core.js_endpoints import same_site
+from falsealarm.core.scope import ScopeGuard
+from falsealarm.core.utils import changes_state
+
 # Parameter names worth injecting even when the app echoes nothing.
 INTERESTING = re.compile(r"id|user|name|email|search|q|query|cat|page|sort|order|file|key|token|num|code", re.I)
 
@@ -87,18 +91,24 @@ def form_url(page: str, form: _Form) -> str:
 def untested_forms(engine, module: str, page: str, html: str) -> list[_Form]:
     """Forms on *page* this module has not tested yet during the scan.
 
-    A search box repeated on every crawled page is tested once. POST forms on
-    pages found by the crawler are left alone unless they are login forms:
-    submitting an unknown form can create orders, messages or accounts.
+    A search box repeated on every crawled page is tested once. Forms that post
+    to another site are never submitted. POST forms on pages found by the
+    crawler are left alone unless they are login forms or ``--test-writes`` was
+    given: submitting an unknown form can create orders, messages or accounts.
     """
     state = vars(engine)
     seen = state.setdefault("tested_forms", set())
+    config = getattr(engine, "config", None)
+    scope = ScopeGuard(getattr(config, "scope", None), getattr(config, "exclude_scope", None))
+    writes = getattr(config, "test_writes", False)
     discovered = page in state.get("discovered_urls", ())
     fresh = []
     for form in parse_forms(html):
         action = urljoin(page, form.action) if form.action else page.split("?")[0]
         key = (module, form.method, action, tuple(sorted(form.fields)))
-        if key in seen or (discovered and form.method != "get" and not form.is_login):
+        if key in seen or not same_site(action, page) or not scope.allows(action):
+            continue
+        if discovered and form.method != "get" and not form.is_login and not (writes and not changes_state(action)):
             continue
         seen.add(key)
         fresh.append(form)

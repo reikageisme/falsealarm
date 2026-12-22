@@ -4,6 +4,57 @@ All notable changes to FalseAlarm are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.8.0] - 2026-12-22
+
+### Security
+- **Payloads could reach other sites.** Forms whose action is on another site
+  (newsletter, payment, search providers) were filled in and submitted. They are
+  now skipped, and so are forms outside `--scope`.
+- **`subdomain` accepted names of other owners.** For `example.com` it took
+  `notexample.com` from certificates, and later modules scanned it.
+- A `--scope` URL such as `https://example.com` also allowed
+  `https://example.com.evil.net`. URL rules now end at the host or path segment.
+- `websocket` and the TLS certificate check ignored `--proxy` and showed your
+  real address. The first now uses the proxy; the second is skipped with a note.
+  `portscan` and `dns` cannot use a proxy and now say so.
+- Text chosen by a scanned site could send control sequences to the terminal,
+  and a page title such as `[/x]` crashed the result output.
+
+### Added
+- **`lfi` module**: path traversal, proven by the content of a system file.
+- **`cmdi` module**: OS command injection, proven by a calculation the shell did
+  twice. Blind, time-based checks run with `--depth deep`.
+- **`openapi` module**: finds OpenAPI 3 and Swagger 2 documents (JSON or YAML)
+  and lists their endpoints. `--openapi` reads a given file or URL.
+- Injection checks now cover REST path values, JSON bodies of discovered logins,
+  and archived URLs with parameters.
+- `--test-writes` also tests discovered POST, PUT and PATCH forms and calls. Off
+  by default, because it changes data. DELETE is never sent.
+- Every finding has a `curl` command that repeats it, advice and a CWE in the
+  HTML, Markdown and SARIF reports. Session values are never written into it.
+- `--ignore FILE` leaves accepted findings out of all reports.
+- `--ports`, for example `--ports 80,443,8000-8100`.
+- New findings: site without HTTPS, certificate about to expire, weak session
+  cookie flags, public API documentation, WebSocket open to any site.
+- `crawl` reads `robots.txt` and the sitemap; `cors` also tests API endpoints.
+
+### Fixed
+- `sqli` missed blind injection in most quoted values, brackets and `LIKE`.
+- **False alarms** in `sqli` and `nosqli` on sites with alternating servers,
+  random content, rate limits or sporadic errors. Suspicious differences are now
+  repeated in an irregular order, and one-off database errors do not count.
+- `websocket` never reported endpoints that require a login, and did not send
+  your session or respect the rate limit.
+- `ssl` recorded a missing HTTPS redirect but never reported it.
+- A mixed port list such as `80,8000-8100` silently scanned the default ports.
+- A redirect loop was requested three times over.
+
+### Changed
+- `-d` works with every injection module except `xss`, and warns if no selected
+  module uses it.
+- `portscan` also checks ports 3000, 5000, 5601, 8081, 9000, 9090, 9443 and 10443.
+- The `websockets` package is no longer needed.
+
 ## [1.7.0] - 2026-12-22
 
 ### Security

@@ -7,6 +7,9 @@ modules (like probing and vulnscanning).
 """
 from falsealarm.core.config import ScanConfig
 
+# Modules that put payloads into the inputs other modules discover.
+INPUT_CHECKS = ["sqli", "ssti", "nosqli", "xss", "lfi", "cmdi"]
+
 
 class PipelineManager:
     """
@@ -33,11 +36,13 @@ class PipelineManager:
             "httpprobe": [
                 "tech", "ssl", "cors", "dirfuzz", "websocket", "js_analysis",
                 "favicon", "graphql", "openredirect", "sqli", "ssti", "nosqli",
-                "crawl", "xss",
+                "crawl", "xss", "openapi", "lfi", "cmdi",
             ],
             # Discovered URLs with parameters are what the injection checks need.
-            "crawl": ["sqli", "nosqli", "ssti", "xss", "openredirect"],
-            "js_analysis": ["sqli", "nosqli", "ssti", "xss"],
+            "crawl": [*INPUT_CHECKS, "openredirect"],
+            "wayback": [*INPUT_CHECKS, "openredirect"],
+            "js_analysis": [*INPUT_CHECKS, "cors"],
+            "openapi": [*INPUT_CHECKS, "cors"],
             "tech": ["vulnscan"],
             "portscan": ["httpprobe"],
         }
@@ -48,12 +53,12 @@ class PipelineManager:
             "deep": [
                 "httpprobe", "ssl", "tech", "vulnscan", "cors", "dirfuzz",
                 "websocket", "js_analysis", "wayback", "favicon", "graphql",
-                "crawl", "openredirect", "sqli", "ssti", "nosqli", "xss",
+                "crawl", "openapi", "openredirect", *INPUT_CHECKS,
             ],
             "insane": [
                 "dns", "subdomain", "portscan", "httpprobe", "ssl", "tech",
                 "vulnscan", "cors", "dirfuzz", "websocket", "js_analysis",
-                "wayback", "favicon", "graphql", "crawl", "openredirect", "sqli", "ssti", "nosqli", "xss",
+                "wayback", "favicon", "graphql", "crawl", "openapi", "openredirect", *INPUT_CHECKS,
             ],
         }
 

@@ -92,6 +92,12 @@ class PentestReport:
                 if f.detail:
                     evidence = f"{f.detail}; {evidence}" if evidence else f.detail
                 lines.append(f"| {f.severity.upper()} | {esc(f.title)} | {esc(f.location)} | {esc(evidence)} |")
+            lines.extend(["", "### Reproduce and fix", ""])
+            for f in findings:
+                if f.curl or f.fix:
+                    lines.append(f"#### {f.title} — `{f.location}`\n")
+                    lines.extend(["```bash", f.curl, "```", ""] if f.curl else [])
+                    lines.append(f"{f.fix}{f' ({f.cwe})' if f.cwe else ''}\n")
         else:
             lines.append("No automated vulnerability finding was produced. This does not replace manual testing.")
 
@@ -105,9 +111,9 @@ class PentestReport:
         lines.extend(["", "## Technology fingerprint", ""])
         lines.append(", ".join(f"`{name}`" for name in sorted(set(tech_names))) or "No technology signature matched.")
 
-        api_calls = collect_api_calls(js_results)
+        api_calls = collect_api_calls(js_results + cls._items(results, "openapi"))
         if api_calls:
-            lines.extend(["", "## API endpoints (from JavaScript)", "", "| Method | URL | Fields |", "|---|---|---|"])
+            lines.extend(["", "## API endpoints", "", "| Method | URL | Fields |", "|---|---|---|"])
             for call in api_calls[:200]:
                 note = " (other domain)" if call.get("external") else ""
                 fields = ", ".join(call.get("body") or call.get("params") or [])

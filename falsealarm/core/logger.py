@@ -6,11 +6,12 @@ Handles Windows encoding issues by forcing UTF-8 output.
 """
 
 import os
+import re
 import sys
 from datetime import datetime
 from typing import Any
 
-from rich.console import Console
+from rich.console import Console, RenderHook
 from rich.progress import (
     BarColumn,
     Progress,
@@ -19,7 +20,9 @@ from rich.progress import (
     TextColumn,
     TimeRemainingColumn,
 )
+from rich.segment import Segment
 from rich.table import Table
+from rich.text import Text
 
 from falsealarm.core.config import ScanConfig
 
@@ -41,7 +44,40 @@ def _make_console(silent: bool = False, stderr: bool = False) -> Console:
     # a real terminal so redirected output and CI logs stay plain text.
     # NO_COLOR is honoured by Rich automatically.
     force = True if os.environ.get("FORCE_COLOR") else None
-    return Console(quiet=silent, force_terminal=force, stderr=stderr)
+    return protect(Console(quiet=silent, force_terminal=force, stderr=stderr))
+
+
+# Everything below space except tab and newline, plus the 8-bit equivalents.
+_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+
+
+class _Harmless:
+    """Renders something without the control characters in its text."""
+
+    def __init__(self, renderable: Any):
+        self.renderable = renderable
+
+    def __rich_console__(self, console: Console, options: Any):
+        for segment in console.render(self.renderable, options):
+            if segment.control or not _CONTROL.search(segment.text):
+                yield segment
+            else:
+                yield Segment(_CONTROL.sub("", segment.text), segment.style)
+
+
+class _HarmlessHook(RenderHook):
+    def process_renderables(self, renderables):
+        return [_Harmless(r) for r in renderables]
+
+
+def protect(console: Console) -> Console:
+    """Keep a scanned site from sending escape sequences to the user's terminal.
+
+    Titles, headers and error messages are printed, and a site chooses them: it
+    could clear the screen, hide lines or set the window title.
+    """
+    console.push_render_hook(_HarmlessHook())
+    return console
 
 
 class FalseAlarmLogger:
@@ -62,10 +98,8 @@ class FalseAlarmLogger:
         Used for parallel multi-target scans so each target's output can be
         flushed to the real console atomically (no interleaving, no dashboard).
         """
-        from rich.console import Console
-
         obj = cls(silent=False, verbose=verbose, live=False)
-        obj.console = Console(record=True, width=100, file=open(os.devnull, "w"))
+        obj.console = protect(Console(record=True, width=100, file=open(os.devnull, "w")))
         obj.interactive = False
         return obj
 
@@ -141,6 +175,11 @@ class FalseAlarmLogger:
         """Return formatted timestamp."""
         return datetime.now().strftime("%H:%M:%S")
 
+    def _line(self, mark: str, style: str, msg: str, msg_style: str = "") -> None:
+        # Text, not markup: messages quote URLs and errors that come from the target.
+        self.console.print(Text.assemble((f"[{self._timestamp()}]", "dim"), " ", (f"[{mark}]", style), " ",
+                                         (str(msg), msg_style)))
+
     def banner(self) -> None:
         """Print the ASCII art banner."""
         if self.silent:
@@ -151,37 +190,27 @@ class FalseAlarmLogger:
     def info(self, msg: str) -> None:
         """Print info message."""
         if not self.silent:
-            self.console.print(
-                f"[dim]\\[{self._timestamp()}][/dim] [blue][*][/blue] {msg}"
-            )
+            self._line("*", "blue", msg)
 
     def success(self, msg: str) -> None:
         """Print success message."""
         if not self.silent:
-            self.console.print(
-                f"[dim]\\[{self._timestamp()}][/dim] [green][+][/green] {msg}"
-            )
+            self._line("+", "green", msg)
 
     def warning(self, msg: str) -> None:
         """Print warning message."""
         if not self.silent:
-            self.console.print(
-                f"[dim]\\[{self._timestamp()}][/dim] [yellow][!][/yellow] {msg}"
-            )
+            self._line("!", "yellow", msg)
 
     def error(self, msg: str) -> None:
         """Print error message."""
         if not self.silent:
-            self.console.print(
-                f"[dim]\\[{self._timestamp()}][/dim] [red][-][/red] {msg}"
-            )
+            self._line("-", "red", msg)
 
     def debug(self, msg: str) -> None:
         """Print debug message if verbose is True."""
         if self.verbose and not self.silent:
-            self.console.print(
-                f"[dim]\\[{self._timestamp()}][/dim] [magenta][D][/magenta] [dim]{msg}[/dim]"
-            )
+            self._line("D", "magenta", msg, "dim")
 
     def module_header(self, name: str) -> None:
         """Print a module header separator."""
@@ -201,7 +230,7 @@ class FalseAlarmLogger:
         for key, value in config.to_dict().items():
             if value is not None and value != [] and value != "":
                 self.console.print(
-                    f"  [dim]>[/dim] {key}: [bold]{value}[/bold]"
+                    Text.assemble("  ", (">", "dim"), f" {key}: ", (str(value), "bold"))
                 )
         self.console.print()
 
@@ -223,7 +252,7 @@ class FalseAlarmLogger:
         for col in columns:
             table.add_column(col)
         for row in rows:
-            table.add_row(*[str(cell) for cell in row])
+            table.add_row(*[Text(str(cell)) for cell in row])
         self.console.print(table)
         self.console.print()
 

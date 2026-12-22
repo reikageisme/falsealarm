@@ -123,3 +123,14 @@ def chunk_list(lst: list[Any], n: int) -> list[list[Any]]:
     if n <= 0:
         return [lst]
     return [lst[i:i + n] for i in range(0, len(lst), n)]
+
+
+# Links and endpoints that do something when requested (English, Vietnamese).
+STATE_CHANGING = re.compile(
+    r"(?:^|[/_.=&?-])(?:log-?out|sign-?out|logoff|delete|remove|destroy|unsubscribe|deactivate|disable|cancel|purge|"
+    r"drop|reset|revoke|approve|reject|vote|like|buy|checkout|pay|dang-?xuat|xoa|huy)(?:$|[/_.=&?-])", re.I)
+
+
+def changes_state(url: str) -> bool:
+    parsed = urlparse(url)
+    return bool(STATE_CHANGING.search(f"{parsed.path}?{parsed.query}"))

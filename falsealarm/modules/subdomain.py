@@ -1,6 +1,7 @@
 import asyncio
 import json
 import random
+import re
 import string
 from typing import Any
 from urllib.parse import urlparse
@@ -24,7 +25,9 @@ class SubdomainModule(BaseModule):
         # Clean target to get root domain
         if target.startswith("http"):
             target = urlparse(target).hostname or target
-        target = target.replace("www.", "")
+        target = target.lower().split("/")[0].split(":")[0].removeprefix("www.")
+        if re.fullmatch(r"[\d.]+|localhost", target):
+            return self._make_result(target, results, stats)  # an address has no subdomains
 
         found: dict[str, str] = {}  # subdomain -> source
 
@@ -54,8 +57,8 @@ class SubdomainModule(BaseModule):
                 for entry in data:
                     name = entry.get("name_value", "").lower()
                     for sub in name.split("\n"):
-                        sub = sub.strip().replace("*.", "")
-                        if sub and sub.endswith(target) and sub not in found:
+                        sub = sub.strip().removeprefix("*.")
+                        if self._belongs(sub, target) and sub not in found:
                             found[sub] = "crt.sh"
                             stats["from_crtsh"] += 1
             else:
@@ -64,6 +67,12 @@ class SubdomainModule(BaseModule):
                 )
         except Exception as e:
             self.logger.debug(f"crt.sh enumeration failed: {e}")
+
+    @staticmethod
+    def _belongs(name: str, domain: str) -> bool:
+        """Certificates also list e-mail addresses and other owners' domains."""
+        return bool(re.fullmatch(r"[a-z0-9_]([a-z0-9_.-]*[a-z0-9_])?", name)) and (
+            name == domain or name.endswith(f".{domain}"))
 
     async def _bruteforce_dns(self, target: str, found: dict[str, str], stats: dict) -> None:
         wordlist_path = get_data_path("wordlists/subdomains_top1k.txt")

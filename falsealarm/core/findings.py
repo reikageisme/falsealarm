@@ -12,8 +12,14 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from fnmatch import fnmatchcase
+from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
+from falsealarm.core.advice import advice_for
+from falsealarm.core.injection.requests import curl
 from falsealarm.core.utils import canonical_url
 
 SEVERITY_ORDER = ("critical", "high", "medium", "low", "info", "unknown")
@@ -39,6 +45,16 @@ class Finding:
     finding_id: str = ""
     evidence: tuple[str, ...] = field(default_factory=tuple)
     detail: str = ""
+    curl: str = ""  # a command that reproduces it
+    remediation: str = ""  # from the template; otherwise see advice.py
+
+    @property
+    def cwe(self) -> str:
+        return advice_for(self.finding_id, self.module)[0]
+
+    @property
+    def fix(self) -> str:
+        return self.remediation or advice_for(self.finding_id, self.module)[1]
 
     @property
     def rank(self) -> int:
@@ -56,6 +72,9 @@ class Finding:
             "id": self.finding_id,
             "evidence": list(self.evidence),
             "detail": self.detail,
+            "curl": self.curl,
+            "cwe": self.cwe,
+            "fix": self.fix,
         }
 
 
@@ -87,6 +106,8 @@ def finding_from_vuln(item: dict[str, Any]) -> Finding:
         finding_id=str(item.get("vuln_id") or ""),
         evidence=evidence,
         detail=detail,
+        curl=str(item.get("curl") or ""),
+        remediation=str(item.get("remediation") or ""),
     )
 
 
@@ -95,6 +116,8 @@ _INJECTION_LABELS = {
     "nosqli": ("NoSQL injection", "NoSQL injection auth-bypass"),
     "ssti": ("Server-side template injection", "Server-side template injection"),
     "xss": ("Reflected XSS", "Reflected XSS"),
+    "lfi": ("Path traversal", "Path traversal"),
+    "cmdi": ("OS command injection", "OS command injection"),
 }
 
 
@@ -110,6 +133,8 @@ def finding_from_injection(item: dict[str, Any]) -> Finding:
         loc = f"{item['method']} {loc}"
     if technique == "auth-bypass":
         title = f"{auth_noun} ({param})"
+    elif module == "lfi":
+        title = f"{noun} ({where}: {param})"
     elif module == "ssti":
         engine = str(item.get("engine") or "unknown")
         title = f"{noun} — {engine} ({where}: {param})"
@@ -119,18 +144,51 @@ def finding_from_injection(item: dict[str, Any]) -> Finding:
     evidence = tuple(e for e in (item.get("evidence"), f"payload: {item.get('payload')}") if e)
     return Finding(
         "medium" if module == "xss" else "critical", title, loc, module, f"{module}-{technique}",
-        evidence=evidence, detail=dbms if dbms not in ("", "unknown") else "",
+        evidence=evidence, detail=dbms if dbms not in ("", "unknown") else "", curl=str(item.get("curl") or ""),
     )
 
 
-def collect_findings(results: dict[str, Any]) -> list[Finding]:
+# Findings the user has reviewed and accepted: (finding id pattern, URL pattern).
+_IGNORED: list[tuple[str, str]] = []
+
+
+def load_ignored(path: str | None) -> int:
+    """Read an ``--ignore`` file; returns how many rules it holds."""
+    _IGNORED.clear()
+    if path:
+        for line in Path(path).expanduser().read_text(encoding="utf-8").splitlines():
+            parts = line.split(" #")[0].split()
+            if parts and not parts[0].startswith("#"):
+                _IGNORED.append((parts[0], parts[1] if len(parts) > 1 else "*"))
+    return len(_IGNORED)
+
+
+def is_ignored(finding: Finding) -> bool:
+    return any(fnmatchcase(finding.finding_id, rule) and fnmatchcase(finding.location, pattern)
+               for rule, pattern in _IGNORED)
+
+
+def _is_local(url: Any) -> bool:
+    host = urlparse(str(url)).hostname or ""
+    return host == "localhost" or host.startswith("127.")
+
+
+def days_left(certificate: dict[str, Any]) -> int | None:
+    try:
+        end = datetime.strptime(str(certificate.get("valid_to")), "%b %d %H:%M:%S %Y %Z")
+    except ValueError:
+        return None
+    return (end.replace(tzinfo=timezone.utc) - datetime.now(timezone.utc)).days
+
+
+def collect_findings(results: dict[str, Any], include_ignored: bool = False) -> list[Finding]:
     """Normalise one scan's module results into a sorted, de-duplicated list."""
     found: list[Finding] = []
 
     for item in _items(results, "vulnscan"):
         found.append(finding_from_vuln(item))
 
-    for module in ("sqli", "nosqli", "ssti", "xss"):
+    for module in ("sqli", "nosqli", "ssti", "xss", "lfi", "cmdi"):
         for item in _items(results, module):
             found.append(finding_from_injection(item))
 
@@ -140,6 +198,7 @@ def collect_findings(results: dict[str, Any]) -> list[Finding]:
                 "high", str(item.get("vulnerability") or "CORS misconfiguration"), _loc(item.get("target")),
                 "cors", "cors-misconfig",
                 evidence=(f"ACAO: {item.get('acao')}", f"ACAC: {item.get('acac')}"),
+                curl=curl(str(item.get("target")), headers={"Origin": str(item.get("origin_tested"))}),
             ))
 
     for item in _items(results, "openredirect"):
@@ -147,12 +206,14 @@ def collect_findings(results: dict[str, Any]) -> list[Finding]:
             found.append(Finding(
                 "medium", f"Open redirect via '{item.get('parameter')}'", _loc(item.get("url")),
                 "openredirect", "open-redirect", evidence=(f"Location: {item.get('location')}",),
+                curl=curl(str(item.get("url"))),
             ))
 
     for item in _items(results, "graphql"):
         if item.get("introspection"):
             found.append(Finding(
                 "medium", "GraphQL introspection enabled", _loc(item.get("url")), "graphql", "graphql-introspection",
+                curl=curl(str(item.get("url")), "POST", '{"query":"{__schema{queryType{name}}}"}', "application/json"),
             ))
 
     for item in _items(results, "js_analysis"):
@@ -172,12 +233,45 @@ def collect_findings(results: dict[str, Any]) -> list[Finding]:
                 "low", f"Missing security headers ({len(missing)})", _loc(item.get("target")),
                 "ssl", "missing-security-headers", evidence=tuple(str(m) for m in missing),
             ))
+        if item.get("type") == "https_redirect" and not item.get("secure") and not _is_local(item.get("target")):
+            found.append(Finding(
+                "low", "Site is served without HTTPS", _loc(item.get("target")), "ssl", "no-https",
+                evidence=(f"HTTP {item.get('status')}, no redirect to https://",), curl=curl(str(item.get("target"))),
+            ))
+        if item.get("type") == "cookie_flags":
+            found.append(Finding(
+                "low", f"Session cookie '{item.get('cookie')}' lacks {', '.join(item.get('missing') or [])}",
+                _loc(item.get("target")), "ssl", "cookie-flags", evidence=(str(item.get("cookie")),),
+                curl=curl(str(item.get("target"))),
+            ))
+        if item.get("type") == "ssl_certificate" and item.get("valid") and (days := days_left(item)) is not None \
+                and days <= 21:
+            found.append(Finding(
+                "medium" if days <= 7 else "low", f"TLS certificate expires in {days} days", _loc(item.get("target")),
+                "ssl", "tls-expiring", evidence=(str(item.get("valid_to")),),
+            ))
         if item.get("type") == "ssl_certificate" and item.get("valid") is False:
             found.append(Finding(
                 "medium", "Invalid TLS certificate", _loc(item.get("target")), "ssl", "tls-invalid",
                 detail=str(item.get("error") or ""),
             ))
 
+    for item in _items(results, "websocket"):
+        if item.get("any_origin"):
+            found.append(Finding(
+                "medium", "WebSocket accepts connections from any site", str(item.get("url")), "websocket",
+                "websocket-origin", evidence=(f"Origin: {item['any_origin']} was accepted with the session cookie",),
+            ))
+
+    for item in _items(results, "openapi"):
+        if item.get("public"):
+            found.append(Finding(
+                "info", "API documentation is public", _loc(item.get("url")), "openapi", "api-docs-exposed",
+                evidence=(f"{len(item.get('api_calls') or [])} operations",), curl=curl(str(item.get("url"))),
+            ))
+
+    if not include_ignored:
+        found = [f for f in found if not is_ignored(f)]
     unique: dict[tuple, Finding] = {}
     for f in found:
         unique.setdefault(f.key(), f)

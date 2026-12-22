@@ -27,9 +27,10 @@ from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from typing import Any, Awaitable, Callable
 
+from falsealarm.core.injection.confirm import follows_input
 from falsealarm.core.sqli.signatures import (
     AUTH_BYPASS,
-    BOOLEAN_PAIRS,
+    BOOLEAN_CONTEXTS,
     ERROR_PROBES,
     TIME_PAYLOADS,
     match_dbms_error,
@@ -107,10 +108,9 @@ class SQLiDetector:
             dbms = match_dbms_error(resp.get("body", ""))
             # Only a NEW error (not already in the baseline) counts.
             if dbms and not self.baseline_dbms_error:
-                # Re-verify: the benign closing payload should remove the error.
-                fix = await send(probe + " AND 1=1-- -" if probe in ("'", '"') else probe + probe)
-                confirmed = match_dbms_error(fix.get("body", "")) is None or probe in (")", "';")
-                if confirmed or dbms:
+                # Re-verify: the same input fails again, the plain one does not.
+                again, plain = await send(probe), await send("")
+                if match_dbms_error(again.get("body", "")) and not match_dbms_error(plain.get("body", "")):
                     return SQLiResult("", "error", dbms, probe,
                                       evidence=f"{dbms} error triggered by `{probe}`")
         return None
@@ -119,29 +119,27 @@ class SQLiDetector:
     # Technique 2: boolean-based blind
     # ----------------------------------------------------------------- #
     async def _boolean_based(self, send: Sender) -> SQLiResult | None:
-        for true_p, false_p in BOOLEAN_PAIRS:
-            r_true = await send(true_p)
-            r_false = await send(false_p)
-            if r_true.get("error") or r_false.get("error"):
-                continue
-            if r_true.get("status") != self.baseline_status:
-                continue
-            bt, bf = _clean(r_true.get("body", "")), _clean(r_false.get("body", ""))
-            if match_dbms_error(bt) or match_dbms_error(bf):
-                continue  # that's error-based territory, not clean boolean
-            sim_true = _ratio(self.baseline_body, bt)
-            sim_false = _ratio(self.baseline_body, bf)
-            # TRUE ≈ baseline, FALSE clearly different, and the two differ.
-            if sim_true >= SIMILAR and sim_false < DIFFERENT and _ratio(bt, bf) < DIFFERENT:
-                # Re-verify with a second, independent pair to kill flukes.
-                v_true = await send(" AND 1=1-- -")
-                v_false = await send(" AND 1=2-- -")
-                s_vt = _ratio(self.baseline_body, _clean(v_true.get("body", "")))
-                s_vf = _ratio(self.baseline_body, _clean(v_false.get("body", "")))
-                if s_vt >= SIMILAR and s_vf < DIFFERENT:
-                    return SQLiResult("", "boolean", "unknown", true_p,
-                                      evidence=f"TRUE similarity {sim_true:.2f} vs FALSE {sim_false:.2f}")
+        for context in BOOLEAN_CONTEXTS:
+            async def like_baseline(true: str = "3121=3121") -> bool:
+                same = self._similarity(await send(context.replace("{}", true)))
+                return same is not None and same >= SIMILAR
+
+            async def differs(false: str = "3121=3122") -> bool:
+                same = self._similarity(await send(context.replace("{}", false)))
+                return same is not None and same < DIFFERENT
+
+            if await like_baseline("7=7") and await differs("7=8") and await follows_input(like_baseline, differs):
+                return SQLiResult("", "boolean", "unknown", context.replace("{}", "7=7"),
+                                  evidence="page follows the added condition: same if true, different if false")
         return None
+
+    def _similarity(self, response: dict) -> float | None:
+        """How close a response is to the baseline; None if it says nothing about the query."""
+        body = response.get("body", "") or ""
+        if response.get("error") or response.get("status") in (403, 429, 503) or match_dbms_error(body):
+            return None
+        ratio = _ratio(self.baseline_body, _clean(body))
+        return ratio if response.get("status") == self.baseline_status else 0.0
 
     # ----------------------------------------------------------------- #
     # Technique 3: time-based blind
@@ -203,34 +201,39 @@ class LoginProbe:
         return await self.submit("falsealarm_nouser_" + "x" * 6, "falsealarm_nopass_" + "y" * 6)
 
 
+def _logged_in(response: dict, fail: dict, markers: tuple[str, ...]) -> str:
+    """Why *response* looks like a login that worked, compared with a failed one; "" if it does not."""
+    body, fail_body = ((r.get("body") or "").lower() for r in (response, fail))
+    status, fail_status = response.get("status", 0), fail.get("status", 0)
+    if response.get("error") or status >= 400:
+        return ""
+    if status in (301, 302, 303) and fail_status not in (301, 302, 303):
+        return "redirect"
+    if any(m in fail_body for m in markers) and not any(m in body for m in markers):
+        return "login-failure message removed"
+    if fail_body and status == 200 and fail_status in (200, 401, 403) \
+            and abs(len(body) - len(fail_body)) / len(fail_body) > 0.30:
+        return "response changed"
+    return ""
+
+
 async def detect_auth_bypass(login: LoginProbe) -> SQLiResult | None:
     """Try SQLi auth-bypass payloads against a login form."""
     fail = await login.baseline_fail()
-    fail_body = (fail.get("body") or "").lower()
-    fail_status = fail.get("status", 0)
-    fail_len = len(fail_body)
-    has_marker = any(m in fail_body for m in login.failed_markers)
-
     for payload in AUTH_BYPASS:
         resp = await login.submit(payload, payload)
         if resp.get("error"):
             continue
-        body = (resp.get("body") or "").lower()
-        status = resp.get("status", 0)
-        # Success signals: a redirect appeared, the failure marker vanished, or
-        # the response changed shape substantially from the known-bad login.
-        redirected = status in (301, 302, 303) and fail_status not in (301, 302, 303)
-        marker_gone = has_marker and not any(m in body for m in login.failed_markers)
-        grew = fail_len and abs(len(body) - fail_len) / max(fail_len, 1) > 0.30
-        if redirected or marker_gone or (grew and status == 200 and fail_status in (200, 401, 403)):
-            # Re-verify with a deliberately invalid payload: it must NOT bypass.
-            control = await login.submit("falsealarm_z'z", "falsealarm_z'z")
-            cbody = (control.get("body") or "").lower()
-            control_bypassed = (control.get("status") in (301, 302, 303)) or (
-                has_marker and not any(m in cbody for m in login.failed_markers)
-            )
-            if not control_bypassed:
-                reason = "redirect" if redirected else "login-failure message removed" if marker_gone else "response changed"
+        reason = _logged_in(resp, fail, login.failed_markers)
+        if reason:
+            async def works() -> bool:
+                return _logged_in(await login.submit(payload, payload), fail, login.failed_markers)
+
+            async def refused() -> bool:  # an invalid value with a quote must not get in
+                answer = await login.submit("falsealarm_z'z", "falsealarm_z'z")
+                return not answer.get("error") and not _logged_in(answer, fail, login.failed_markers)
+
+            if await follows_input(works, refused):
                 return SQLiResult("username", "auth-bypass", "unknown", payload,
                                   evidence=f"authentication bypassed ({reason})", where="login")
     return None

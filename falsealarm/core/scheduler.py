@@ -13,9 +13,12 @@ import json
 import os
 import time
 from typing import TYPE_CHECKING
+from urllib.parse import quote, urlparse
 
 from rich.markdown import Markdown
 from rich.panel import Panel
+
+from falsealarm.core.utils import changes_state
 
 if TYPE_CHECKING:
     from falsealarm.core.config import ScanConfig
@@ -26,7 +29,6 @@ if TYPE_CHECKING:
 
 
 def _host_key(url: str) -> tuple[str, int | None]:
-    from urllib.parse import urlparse
 
     p = urlparse(url)
     default = {"http": 80, "https": 443}.get(p.scheme)
@@ -44,7 +46,6 @@ def dedupe_http_targets(items: list) -> list[str]:
     page (same similarity hash). Redirects to *other* hosts are kept out too:
     their real content belongs to the redirect target, not this URL.
     """
-    from urllib.parse import urlparse
 
     live = [i for i in items if isinstance(i, dict) and i.get("alive") and i.get("url")]
     https_by_host = {_host_key(i["url"])[0]: i for i in live if str(i["url"]).startswith("https://")}
@@ -90,8 +91,8 @@ class ScanScheduler:
     # Non-default web ports worth feeding downstream. The default ports
     # (80/443) are intentionally excluded: the supplied root is already an
     # httpprobe entry point, so re-adding them would only duplicate work.
-    HTTP_PORTS = {8000, 8008, 8080, 8888}
-    HTTPS_PORTS = {8443}
+    HTTP_PORTS = {3000, 5000, 5601, 8000, 8008, 8080, 8081, 8888, 9000, 9090}
+    HTTPS_PORTS = {8443, 9443, 10443}
 
     def __init__(
         self,
@@ -270,7 +271,7 @@ class ScanScheduler:
 
                         # Extract new targets for downstream
                         new_targets = self._extract_downstream_targets(current_module, result.data)
-                        if current_module in {"crawl", "js_analysis"}:
+                        if current_module in {"crawl", "js_analysis", "openapi", "wayback"}:
                             vars(self.engine).setdefault("discovered_urls", set()).update(new_targets)
                             # The page itself was requested by the user: test it too.
                             new_targets = [current_target, *new_targets]
@@ -280,7 +281,8 @@ class ScanScheduler:
 
                         downstreams = pipeline.get_downstream(current_module)
                         for ds in downstreams:
-                            for nt in new_targets:
+                            for nt in new_targets if ds != "cors" else self._cors_targets(current_module, result.data,
+                                                                                          new_targets):
                                 queue.append((ds, nt))
 
                 except asyncio.CancelledError:
@@ -306,7 +308,7 @@ class ScanScheduler:
 
         if getattr(self.logger, "pipe_mode", False):
             # Normal runs end with the summary panel; pipe mode has no panel.
-            self.logger.success(f"Scan complete in {total_duration}s | Scan ID: [bold]{self._scan_id}[/bold]")
+            self.logger.success(f"Scan complete in {total_duration}s | Scan ID: {self._scan_id}")
 
         if self.config.ai_triage and not self.interrupted:
             self.logger.module_header("AI Triage Analysis")
@@ -390,9 +392,10 @@ class ScanScheduler:
         elif module_name == "crawl":
             from falsealarm.modules.crawl import injection_targets
             targets.extend(injection_targets(data))
-        elif module_name == "js_analysis":
-            from falsealarm.core.js_endpoints import testable_urls
-            targets.extend(testable_urls(data))
+        elif module_name in ("js_analysis", "openapi"):
+            targets.extend(self._api_targets(data))
+        elif module_name == "wayback":
+            targets.extend(self._archived_targets(data))
         deduped = list(dict.fromkeys(canonical_url(target) for target in targets if target))
         # Keep auto-discovered targets inside the authorised scope.
         scope = getattr(self, "_scope", None)
@@ -403,6 +406,48 @@ class ScanScheduler:
                 self.logger.debug(f"Scope guard dropped {dropped} out-of-scope {module_name} target(s).")
             return allowed
         return deduped
+
+    def _api_targets(self, data: list) -> list[str]:
+        """Queue API calls: the URL is the target, the engine remembers the rest."""
+        from falsealarm.core.js_endpoints import PARAM, safe_calls
+        from falsealarm.core.utils import canonical_url
+
+        known = vars(self.engine).setdefault("api_calls", {})
+        targets = []
+        for call in safe_calls(data, getattr(self.config, "test_writes", False)):
+            url = canonical_url(call["url"].replace(PARAM, "1"))
+            if call["method"] == "GET" and call.get("params"):  # tell it apart from the bare page
+                url += ("&" if "?" in url else "?") + "&".join(f"{quote(p)}=1" for p in call["params"])
+            calls = known.setdefault(url, [])
+            if not any(c["method"] == call["method"] and c["url"] == call["url"] for c in calls):
+                calls.append(call)
+            targets.append(url)
+        return targets
+
+    def _cors_targets(self, module: str, data: list, default: list[str]) -> list[str]:
+        """CORS headers are usually set on the API, not on the page: test a few of its endpoints."""
+        if module not in ("js_analysis", "openapi"):
+            return default
+        from falsealarm.core.js_endpoints import PARAM, collect_api_calls
+
+        calls = [c for c in collect_api_calls(data) if c["method"] == "GET" and not c.get("external")
+                 and not changes_state(c["url"]) and self._scope.allows(c["url"])]
+        return [c["url"].replace(PARAM, "1") for c in calls[:3]]
+
+    def _archived_targets(self, data: list, limit: int = 30) -> list[str]:
+        """Archived URLs with parameters on the host being scanned."""
+        from falsealarm.modules.crawl import STATIC, shape
+
+        base = self.config.target if "://" in self.config.target else f"http://{self.config.target}"
+        base = urlparse(base)
+        chosen: dict[str, str] = {}
+        for item in data:
+            url = urlparse(str(item.get("url") or ""))
+            if url.hostname != base.hostname or not url.query or STATIC.search(url.path) or changes_state(url.geturl()):
+                continue
+            current = url._replace(scheme=base.scheme, netloc=base.netloc, fragment="").geturl()
+            chosen.setdefault(shape(current), current)
+        return list(chosen.values())[:limit]
 
     async def run_module(self, module_name: str):
         """Run a single module by name.

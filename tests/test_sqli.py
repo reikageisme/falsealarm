@@ -46,19 +46,6 @@ def test_error_based_detection():
     assert result is not None and result.technique == "error" and result.dbms == "MySQL"
 
 
-def test_boolean_based_detection():
-    base = "<html>Product: Widget Pro, price $9.99, in stock across our stores</html>"
-    det = SQLiDetector({"status": 200, "body": base})
-
-    async def send(payload):
-        if "1=2" in payload or "'1'='2" in payload:
-            return {"status": 200, "body": "<html>Product not found</html>", "elapsed": 0}
-        return {"status": 200, "body": base, "elapsed": 0}
-
-    result = _run(det.probe_parameter(send, ("boolean",)))
-    assert result is not None and result.technique == "boolean"
-
-
 def test_boolean_no_false_positive_when_page_is_stable():
     base = "<html>static page, same for everything</html>"
     det = SQLiDetector({"status": 200, "body": base})

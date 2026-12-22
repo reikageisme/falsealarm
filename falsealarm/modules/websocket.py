@@ -1,90 +1,40 @@
-import asyncio
-from typing import Any
-from urllib.parse import urlparse
+"""websocket — find WebSocket endpoints and check who may connect to them."""
 
-import websockets
+from __future__ import annotations
+
+import asyncio
+import secrets
+from urllib.parse import urljoin, urlparse
 
 from falsealarm.modules.base import BaseModule, ModuleResult
+
+PATHS = ["/", "/ws", "/websocket", "/socket.io/?EIO=4&transport=websocket", "/chat", "/api/ws", "/cable", "/hub"]
 
 
 class WebSocketModule(BaseModule):
     name = "websocket"
-    description = "WebSocket Discovery and Analysis"
+    description = "WebSocket endpoints, and whether other sites may connect to them"
 
     async def run(self, target: str) -> ModuleResult:
         self._start_timer()
-        results: list[dict[str, Any]] = []
-        stats = {"ws_endpoints_found": 0, "connections_successful": 0}
-
-        # 1. Discover potential WS endpoints
-        # This can be done by parsing HTML for wss:// or dynamically checking /ws, /socket.io
         if not target.startswith("http"):
             target = f"http://{target}"
+        # A server that answers 403 to every handshake has no endpoint to report.
+        missing = await self.engine.websocket(urljoin(target, f"/{secrets.token_hex(8)}"))
+        answers = await asyncio.gather(*(self.engine.websocket(urljoin(target, path)) for path in PATHS))
 
-        parsed = urlparse(target)
-        ws_scheme = "wss" if parsed.scheme == "https" else "ws"
-        base_ws_url = f"{ws_scheme}://{parsed.netloc}"
-
-        # Common WebSocket endpoints
-        endpoints_to_test = [
-            "/",
-            "/ws",
-            "/websocket",
-            "/socket.io/?EIO=4&transport=websocket",
-            "/chat",
-            "/api/ws"
-        ]
-
-        # 2. Test connections
-        async def test_ws(endpoint: str):
-            ws_url = f"{base_ws_url}{endpoint}"
-            try:
-                # Attempt to connect
-                # timeout = self.config.timeout
-                async with websockets.connect(ws_url, open_timeout=self.config.timeout) as ws:
-                    stats["connections_successful"] += 1
-
-                    # Connection successful, try to send a ping or wait for welcome message
-                    welcome_msg = ""
-                    try:
-                        # Wait briefly for a welcome message
-                        welcome_msg = await asyncio.wait_for(ws.recv(), timeout=2.0)
-                    except (asyncio.TimeoutError, websockets.exceptions.ConnectionClosed):
-                        pass
-
-                    return {
-                        "type": "websocket",
-                        "url": ws_url,
-                        "status": "open",
-                        "welcome_message": welcome_msg[:200] if welcome_msg else None
-                    }
-
-            except websockets.exceptions.InvalidStatusCode as e:
-                # 403 Forbidden or 401 Unauthorized means WS exists but requires auth
-                if e.status_code in (401, 403):
-                    stats["ws_endpoints_found"] += 1
-                    return {
-                        "type": "websocket",
-                        "url": ws_url,
-                        "status": f"auth_required ({e.status_code})"
-                    }
-            except (websockets.exceptions.InvalidURI, websockets.exceptions.InvalidHandshake):
-                pass
-            except OSError:
-                # Connection refused / timeout
-                pass
-            except Exception as e:
-                self.logger.debug(f"WS test error for {ws_url}: {e}")
-
-            return None
-
-        self.logger.info(f"Probing WebSockets on {base_ws_url}...")
-        tasks = [test_ws(ep) for ep in endpoints_to_test]
-        ws_results = await asyncio.gather(*tasks)
-
-        for r in ws_results:
-            if r:
-                stats["ws_endpoints_found"] += 1
-                results.append(r)
-
-        return self._make_result(target, results, stats)
+        results = []
+        for path, answer in zip(PATHS, answers):
+            url = urljoin(target, path)
+            item = {"type": "websocket", "url": url.replace("http", "ws", 1)}
+            if answer["open"]:
+                item.update(status="open", welcome_message=answer["message"])
+                # With a session cookie, a foreign page could use the victim's session.
+                if self.config.cookie or any(h.lower().startswith("cookie:") for h in self.config.headers):
+                    origin = f"https://{urlparse(target).hostname}.falsealarm-oob.example.net"
+                    if (await self.engine.websocket(url, origin=origin))["open"]:
+                        item["any_origin"] = origin
+                results.append(item)
+            elif answer["status"] in (401, 403) and answer["status"] != missing["status"]:
+                results.append({**item, "status": f"auth required ({answer['status']})"})
+        return self._make_result(target, results, {"ws_endpoints_found": len(results)})

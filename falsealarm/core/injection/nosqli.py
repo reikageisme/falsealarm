@@ -14,6 +14,8 @@ Techniques (detection only; confirmed hits go to a dedicated exploit tool):
 * **Auth bypass** — ``username[$ne]=`` / JSON ``{"$ne": null}`` style login
   bypass, re-verified with a control payload.
 
+Every difference is confirmed by repeating both requests in an irregular order.
+
 Comparison heuristics are shared with the SQLi detector for consistency.
 """
 
@@ -23,7 +25,8 @@ import re
 from dataclasses import dataclass, field
 from typing import Awaitable, Callable
 
-from falsealarm.core.sqli.detector import _clean, _ratio
+from falsealarm.core.injection.confirm import follows_input
+from falsealarm.core.sqli.detector import _clean, _logged_in, _ratio
 
 Sender = Callable[[str], Awaitable[dict]]
 
@@ -79,43 +82,52 @@ class NoSQLiDetector:
             if resp.get("error"):
                 continue
             if match_nosql_error(resp.get("body", "")) and not self.baseline_error:
-                return NoSQLiResult(technique="error", payload=probe,
-                                    evidence=f"NoSQL driver error triggered by `{probe}`")
+                again, plain = await send(probe), await send("")
+                if match_nosql_error(again.get("body", "")) and not match_nosql_error(plain.get("body", "")):
+                    return NoSQLiResult(technique="error", payload=probe,
+                                        evidence=f"NoSQL driver error triggered by `{probe}`")
         return None
+
+    def _similarity(self, response: dict) -> float | None:
+        """How close a response is to the baseline; None if it is an error of some kind."""
+        if response.get("error") or response.get("status") != self.baseline_status:
+            return None
+        return _ratio(self.baseline_body, _clean(response.get("body", "") or ""))
+
+    async def _changes(self, same: Sender, other: Sender, same_value: str = "", other_value: str = "") -> bool:
+        """*same* keeps answering like the baseline, *other* keeps answering differently."""
+        async def like_baseline() -> bool:
+            ratio = self._similarity(await same(same_value))
+            return ratio is not None and ratio >= SIMILAR
+
+        async def differs() -> bool:
+            ratio = self._similarity(await other(other_value))
+            return ratio is not None and ratio < DIFFERENT
+
+        return await like_baseline() and await differs() and await follows_input(like_baseline, differs)
 
     async def js_boolean(self, send: Sender) -> NoSQLiResult | None:
         true_p, false_p = JS_BOOLEAN
-        r_true, r_false = await send(true_p), await send(false_p)
-        if r_true.get("error") or r_false.get("error"):
-            return None
-        bt, bf = _clean(r_true.get("body", "")), _clean(r_false.get("body", ""))
-        sim_true, sim_false = _ratio(self.baseline_body, bt), _ratio(self.baseline_body, bf)
-        if sim_true >= SIMILAR and sim_false < DIFFERENT and _ratio(bt, bf) < DIFFERENT:
+        if await self._changes(send, send, true_p, false_p):
             return NoSQLiResult(technique="js-boolean", payload=true_p,
-                                evidence=f"$where JS boolean TRUE {sim_true:.2f} vs FALSE {sim_false:.2f}")
+                                evidence="page follows the added condition: same if true, different if false")
         return None
 
-    async def operator_injection(self, send_ne: Sender, send_eq: Sender | None) -> NoSQLiResult | None:
+    async def operator_injection(self, send_ne: Sender, send_eq: Sender) -> NoSQLiResult | None:
         """send_ne issues the ``param[$ne]=orig`` request; send_eq the ``[$eq]``.
 
         ``$ne`` to the original value should match *other* rows (differ from
         baseline); ``$eq`` to the original should reproduce baseline.
         """
-        r_ne = await send_ne("")
-        r_eq = await send_eq("") if send_eq is not None else None
-        if r_ne.get("error"):
-            return None
-        bne = _clean(r_ne.get("body", ""))
-        if match_nosql_error(r_ne.get("body", "")) and not self.baseline_error:
-            return NoSQLiResult(technique="error", payload="[$ne]",
-                                evidence="NoSQL error from operator injection ([$ne])")
-        beq = _clean(r_eq.get("body", "")) if r_eq else self.baseline_body
-        sim_eq = _ratio(self.baseline_body, beq)
-        diff_ne = _ratio(self.baseline_body, bne)
-        # $eq≈baseline (query still works) and $ne clearly differs (operator honoured).
-        if sim_eq >= SIMILAR and diff_ne < DIFFERENT and r_ne.get("status") == self.baseline_status:
+        response = await send_ne("")
+        if match_nosql_error(response.get("body", "") or "") and not self.baseline_error:
+            again, plain = await send_ne(""), await send_eq("")
+            if match_nosql_error(again.get("body", "") or "") and not match_nosql_error(plain.get("body", "") or ""):
+                return NoSQLiResult(technique="error", payload="[$ne]",
+                                    evidence="NoSQL error from operator injection ([$ne])")
+        if await self._changes(send_eq, send_ne):
             return NoSQLiResult(technique="operator", payload="param[$ne]=…",
-                                evidence=f"$ne differs from baseline ({diff_ne:.2f}), $eq matches ({sim_eq:.2f})")
+                                evidence="$eq returns the normal page, $ne returns other data")
         return None
 
 
@@ -170,7 +182,6 @@ async def detect_json_login_bypass(submit, user_path, pass_path, failed_markers=
     fail = await submit("falsealarm_nouser", "falsealarm_nopass")
     fail_body = (fail.get("body") or "").lower()
     fail_status = fail.get("status", 0)
-    fail_len = len(fail_body)
     has_marker = any(m in fail_body for m in markers)
     # If bogus credentials already look authenticated (a token, success flag, or
     # a redirect with no failure marker), the endpoint doesn't distinguish logins,
@@ -190,22 +201,20 @@ async def detect_json_login_bypass(submit, user_path, pass_path, failed_markers=
         resp = await submit(uval, pval)
         if resp.get("error"):
             continue
-        body = (resp.get("body") or "").lower()
-        status = resp.get("status", 0)
-        redirected = status in (301, 302, 303) and fail_status not in (301, 302, 303)
-        marker_gone = has_marker and not any(m in body for m in markers)
-        authed_token = any(k in body for k in ("token", "jwt", "\"success\":true", "dashboard", "welcome", "bearer"))
-        grew = fail_len and abs(len(body) - fail_len) / max(fail_len, 1) > 0.30
-        ok = redirected or marker_gone or (status == 200 and fail_status in (200, 401, 403) and (authed_token or grew))
-        if not ok:
+        reason = _accepted(resp, fail, markers)
+        if not reason:
             continue
-        control = await submit("falsealarm_zz", "falsealarm_zz")
-        cbody = (control.get("body") or "").lower()
-        control_ok = control.get("status") in (301, 302, 303) or (has_marker and not any(m in cbody for m in markers))
-        if control_ok:
+
+        async def works(user=uval, password=pval) -> bool:
+            return bool(_accepted(await submit(user, password), fail, markers))
+
+        async def refused() -> bool:
+            answer = await submit("falsealarm_zz", "falsealarm_zz")
+            return not answer.get("error") and not _accepted(answer, fail, markers)
+
+        if not await follows_input(works, refused):
             continue
         is_nosql = isinstance(uval, dict)
-        reason = "redirect" if redirected else "login-failure message removed" if marker_gone else "auth token/shape change"
         result = NoSQLiResult(
             parameter=".".join(str(p) for p in (user_path or ())),
             technique="auth-bypass", where="body",
@@ -224,40 +233,38 @@ def field_label(path) -> str:
     return ".".join(str(p) for p in path) if path else "credential"
 
 
+def _accepted(response: dict, fail: dict, markers: tuple[str, ...]) -> str:
+    """Why the login seems to have worked; "" if it does not."""
+    reason = _logged_in(response, fail, markers)
+    body, before = ((r.get("body") or "").lower() for r in (response, fail))
+    # A short answer that names another problem ("password must be a string") is a refusal too.
+    if len(body) < 500 and any(w in body for w in ("must be", "expected", "required", "bad request", "blocked", "error")):
+        return ""
+    if reason:
+        return reason
+    words = ("token", "jwt", '"success":true', "dashboard", "welcome", "bearer")
+    if response.get("status") == 200 and any(w in body and w not in before for w in words):
+        return "auth token/shape change"
+    return ""
+
+
 async def detect_nosql_auth_bypass(probe: NoSQLLoginProbe) -> NoSQLiResult | None:
     fail = await probe.baseline_fail()
-    fail_body = (fail.get("body") or "").lower()
-    fail_status = fail.get("status", 0)
-    fail_len = len(fail_body)
-    has_marker = any(m in fail_body for m in probe.failed_markers)
-
     for op in AUTH_OPERATORS:
-        fields = {
-            probe.user_field + op["suffix"]: op["value"],
-            probe.pass_field + op["suffix"]: op["value"],
-        }
-        resp = await probe.submit(fields)
-        if resp.get("error"):
-            continue
-        body = (resp.get("body") or "").lower()
-        status = resp.get("status", 0)
-        redirected = status in (301, 302, 303) and fail_status not in (301, 302, 303)
-        marker_gone = has_marker and not any(m in body for m in probe.failed_markers)
-        grew = fail_len and abs(len(body) - fail_len) / max(fail_len, 1) > 0.30
-        if redirected or marker_gone or (grew and status == 200 and fail_status in (200, 401, 403)):
-            # Re-verify: an operator that must NOT match ([$eq] to a bogus value).
-            control = await probe.submit({
-                probe.user_field + "[$eq]": "falsealarm_nouser",
-                probe.pass_field + "[$eq]": "falsealarm_nopass",
-            })
-            cbody = (control.get("body") or "").lower()
-            control_bypassed = control.get("status") in (301, 302, 303) or (
-                has_marker and not any(m in cbody for m in probe.failed_markers)
-            )
-            if not control_bypassed:
-                reason = "redirect" if redirected else "login-failure message removed" if marker_gone else "response changed"
-                return NoSQLiResult(parameter=probe.user_field, technique="auth-bypass",
-                                    payload=f"{probe.user_field}{op['suffix']}={op['value']!r}",
-                                    evidence=f"authentication bypassed via operator injection ({reason})",
-                                    where="login")
+        async def attempt(suffix: str, user: str, password: str) -> str | None:
+            answer = await probe.submit({probe.user_field + suffix: user, probe.pass_field + suffix: password})
+            return None if answer.get("error") else _accepted(answer, fail, probe.failed_markers)
+
+        async def works(suffix=op["suffix"], value=op["value"]) -> bool:
+            return bool(await attempt(suffix, value, value))
+
+        async def refused() -> bool:  # [$eq] to a bogus value must not match anyone
+            return await attempt("[$eq]", "falsealarm_nouser", "falsealarm_nopass") == ""
+
+        reason = await attempt(op["suffix"], op["value"], op["value"])
+        if reason and await follows_input(works, refused):
+            return NoSQLiResult(parameter=probe.user_field, technique="auth-bypass",
+                                payload=f"{probe.user_field}{op['suffix']}={op['value']!r}",
+                                evidence=f"authentication bypassed via operator injection ({reason})",
+                                where="login")
     return None

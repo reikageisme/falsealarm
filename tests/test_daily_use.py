@@ -62,7 +62,7 @@ def test_stopped_scan_keeps_results_and_resumes_where_it_was(tmp_path):
     assert status == "interrupted" and final == "completed"
     assert len(partial["crawl"]["data"]) > 10
     assert not any(p.startswith("/deep/") for p in hits)  # the crawl is not repeated
-    assert {i["url"].rsplit("/", 1)[1] for i in full["sqli"]["data"]} == {"item", "buried", "signin"}
+    assert {i["url"].rsplit("/", 1)[1] for i in full["sqli"]["data"]} == {"item", "buried", "signin", "member"}
     assert {i["technique"] for i in full["xss"]["data"]} == {"html", "attribute", "script"}
 
 

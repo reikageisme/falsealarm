@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from rich.table import Table
+from rich.text import Text
 
 
 class OutputManager:
@@ -66,6 +67,8 @@ class OutputManager:
                     "severity": f.severity,
                     "url": f.location,
                     "description": ". ".join(x for x in (f.title, f.detail, *f.evidence) if x),
+                    "fix": f.fix,
+                    "cwe": f.cwe,
                 }
                 for f in findings
             ], filepath)
@@ -184,7 +187,11 @@ class OutputManager:
                     "id": rule_id,
                     "name": name.replace(" ", "-")[:128],
                     "shortDescription": {"text": name},
-                    "properties": {"tags": ["security", module], "severity": severity},
+                    **({"help": {"text": item["fix"]}} if item.get("fix") else {}),
+                    "properties": {
+                        "tags": ["security", module, *([f"external/cwe/{item['cwe'].lower()}"] if item.get("cwe") else [])],
+                        "severity": severity,
+                    },
                 },
             )
             result: dict[str, Any] = {
@@ -256,7 +263,7 @@ class OutputManager:
             table.add_column(col)
 
         for item in data:
-            row = [str(item.get(col, "")) for col in columns]
+            row = [Text(str(item.get(col, ""))) for col in columns]
             table.add_row(*row)
 
         return table

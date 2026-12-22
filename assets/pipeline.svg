@@ -9,9 +9,9 @@
   <g fill="#e6edf3" font-size="15" text-anchor="middle">
     <text x="110" y="152">subdomain</text><text x="110" y="180">portscan</text><text x="110" y="208">dns</text><text x="110" y="236" fill="#8b949e" font-size="13">or your own list</text>
     <text x="350" y="180" font-weight="600">httpprobe</text><text x="350" y="204" fill="#8b949e" font-size="13">live, de-duplicated</text>
-    <text x="600" y="92" font-weight="600">crawl</text><text x="600" y="112" fill="#8b949e" font-size="13">pages, parameters, forms</text><text x="600" y="142" font-weight="600">js_analysis</text><text x="600" y="162" fill="#8b949e" font-size="13">the API behind the app</text>
+    <text x="600" y="92" font-weight="600">crawl</text><text x="600" y="112" fill="#8b949e" font-size="13">pages, parameters, forms</text><text x="600" y="142" font-weight="600">js_analysis · openapi</text><text x="600" y="162" fill="#8b949e" font-size="13">the API behind the app</text>
     <text x="600" y="242" font-weight="600">tech · ssl · favicon</text><text x="600" y="268" font-weight="600">dirfuzz · wayback</text><text x="600" y="298" fill="#8b949e" font-size="13">stack, headers, content</text>
-    <text x="898" y="92" font-weight="600">sqli · nosqli · ssti</text><text x="898" y="118" font-weight="600">xss · openredirect</text><text x="898" y="150" fill="#8b949e" font-size="13">re-verified before reporting</text>
+    <text x="898" y="92" font-weight="600">sqli · nosqli · ssti · xss</text><text x="898" y="118" font-weight="600">lfi · cmdi · openredirect</text><text x="898" y="150" fill="#8b949e" font-size="13">re-verified before reporting</text>
     <text x="898" y="242" font-weight="600">vulnscan</text><text x="898" y="264" fill="#8b949e" font-size="13">nuclei templates</text><text x="898" y="294" font-weight="600">cors · graphql · websocket</text></g>
   <text x="520" y="357" text-anchor="middle" fill="#8b949e" font-size="13">Every step stays inside --scope, --rate and your session. Output: terminal, HTML, Markdown, JSON, SARIF.</text>
 </svg>

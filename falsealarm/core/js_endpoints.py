@@ -18,7 +18,9 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
-from urllib.parse import quote, urljoin, urlparse
+from urllib.parse import urljoin, urlparse
+
+from falsealarm.core.utils import changes_state
 
 PARAM = "{param}"  # stands for a value only known at runtime
 
@@ -413,7 +415,7 @@ def extract(files: Iterable[tuple[str, str]], target: str) -> tuple[dict[str, li
 
 
 def collect_api_calls(items: Iterable[dict]) -> list[dict]:
-    """Merge the ``api_calls`` of js_analysis results, own-site and login first."""
+    """Merge the ``api_calls`` of js_analysis and openapi results, own-site and login first."""
     merged: dict[tuple[str, str], dict] = {}
     for item in items:
         for call in item.get("api_calls") or []:
@@ -421,22 +423,24 @@ def collect_api_calls(items: Iterable[dict]) -> list[dict]:
     return sorted(merged.values(), key=lambda c: (c.get("external", False), not c.get("login"), c["url"], c["method"]))
 
 
-def testable_urls(items: Iterable[dict], limit: int = 50) -> list[str]:
-    """GET endpoints with query parameters, as URLs the injection checks accept.
+def safe_calls(items: Iterable[dict], writes: bool = False, limit: int = 50) -> list[dict]:
+    """The API calls the injection checks may send.
 
-    Only same-site GET requests qualify: replaying a POST, PUT or DELETE taken
-    from a bundle could change data. Values known only at runtime become "1".
+    GET endpoints that take input, and logins. Replaying any other POST, PUT or
+    PATCH could change data, so those need *writes*; DELETE is never sent.
     """
-    urls = []
+    chosen = []
     for call in collect_api_calls(items):
-        if call["method"] != "GET" or call.get("external"):
+        takes_input = call.get("params") or PARAM in call["url"] or urlparse(call["url"]).query
+        if call.get("external"):
             continue
-        url = call["url"].replace(PARAM, "1")
-        if call.get("params"):
-            url += ("&" if "?" in url else "?") + "&".join(f"{quote(name)}=1" for name in call["params"])
-        if urlparse(url).query:
-            urls.append(url)
-    return list(dict.fromkeys(urls))[:limit]
+        if call["method"] == "GET":
+            if takes_input and not changes_state(call["url"]):
+                chosen.append(call)
+        elif call.get("login") or (writes and call["method"] in ("POST", "PUT", "PATCH") and call.get("body")
+                                   and not changes_state(call["url"])):
+            chosen.append(call)
+    return chosen[:limit]
 
 
 def _absolute(path: str, base: str, target: str, bare: bool = False) -> str:

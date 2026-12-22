@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "falsealarm"
-version = "1.7.0"
+version = "1.8.0"
 description = "Web recon and vulnerability detection for authorized pentests: crawling, API discovery from JS bundles, nuclei templates, SQLi, XSS and SSTI checks"
 readme = "README.md"
 license = {text = "MIT"}
@@ -25,7 +25,6 @@ dependencies = [
     "typer[all]>=0.12",
     "rich>=13.0",
     "dnspython>=2.6",
-    "websockets>=12.0",
     "beautifulsoup4>=4.12",
     "aiosqlite>=0.20",
     "pyyaml>=6.0",

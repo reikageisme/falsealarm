@@ -1,6 +1,7 @@
 """FalseAlarm Scan Modules"""
 
 from .base import BaseModule
+from .cmdi import CommandInjectionModule
 from .cors import CORSModule
 from .crawl import CrawlModule
 from .dirfuzz import DirFuzzModule
@@ -10,7 +11,9 @@ from .graphql import GraphQLModule
 from .headers_ssl import HeadersSSLModule
 from .httpprobe import HTTPProbeModule
 from .js_analysis import JSAnalysisModule
+from .lfi import LFIModule
 from .nosqli import NoSQLiModule
+from .openapi import OpenAPIModule
 from .openredirect import OpenRedirectModule
 from .portscan import PortScanModule
 from .sqli import SQLiModule
@@ -43,5 +46,8 @@ __all__ = [
     "SSTIModule",
     "NoSQLiModule",
     "CrawlModule",
+    "OpenAPIModule",
+    "LFIModule",
+    "CommandInjectionModule",
     "XSSModule",
 ]

@@ -9,6 +9,7 @@ and never follows links that look like they change state (log out, delete, ...).
 from __future__ import annotations
 
 import asyncio
+import html
 import re
 from collections import Counter
 from typing import Any
@@ -18,19 +19,11 @@ from bs4 import BeautifulSoup
 
 from falsealarm.core.injection.forms import form_url, parse_forms
 from falsealarm.core.scope import ScopeGuard
-from falsealarm.core.utils import canonical_url
+from falsealarm.core.utils import canonical_url, changes_state
 from falsealarm.modules.base import BaseModule, ModuleResult
 
-STATE_CHANGING = re.compile(
-    r"(?:^|[/_.=&?-])(?:log-?out|sign-?out|logoff|delete|remove|destroy|unsubscribe|deactivate|disable|cancel|purge|"
-    r"drop|reset|revoke|approve|reject|vote|like|buy|checkout|pay|dang-?xuat|xoa|huy)(?:$|[/_.=&?-])", re.I)
 STATIC = re.compile(r"\.(?:png|jpe?g|gif|svg|webp|avif|ico|css|js|mjs|map|woff2?|ttf|eot|mp[34]|webm|avi|mov|zip|rar|7z|"
                     r"gz|tar|exe|dmg|apk|iso|pdf|docx?|xlsx?|pptx?)$", re.I)
-
-
-def changes_state(url: str) -> bool:
-    parsed = urlparse(url)
-    return bool(STATE_CHANGING.search(f"{parsed.path}?{parsed.query}"))
 
 
 def shape(url: str) -> str:
@@ -81,6 +74,7 @@ class CrawlModule(BaseModule):
         level = [canonical_url(target)]
         seen.add(level[0])
         shapes[shape(level[0])] += 1
+        level += [url for url in map(admit, await self._published(target)) if url]
         self.logger.info(f"Crawling {target} (up to {limit} pages)...")
         self.logger.task("pages", limit)
 
@@ -123,6 +117,22 @@ class CrawlModule(BaseModule):
         stats["forms"] = len(forms)
         stats["skipped_state_changing"] = len(skipped)
         return self._make_result(target, results, stats)
+
+    async def _published(self, target: str) -> list[str]:
+        """Pages named in robots.txt and the sitemap; often not linked anywhere."""
+        robots = await self.engine.get(urljoin(target, "/robots.txt"))
+        text = robots.get("body") or "" if robots.get("status") == 200 else ""
+        if "<html" in text[:500].lower():  # a catch-all page, not robots.txt
+            text = ""
+        paths = [m.strip() for m in re.findall(r"^\s*(?:dis)?allow\s*:\s*(/[^\s#*$]*)\s*(?:#.*)?$", text, re.I | re.M)]
+        maps = re.findall(r"^\s*sitemap\s*:\s*(\S+)", text, re.I | re.M)[:3] or ["/sitemap.xml"]
+        pages = [urljoin(target, path) for path in paths if len(path) > 1]
+        for url in maps:
+            url = urljoin(target, url)
+            if urlparse(url).netloc == urlparse(target).netloc:
+                sitemap = await self.engine.get(url)
+                pages += [html.unescape(u) for u in re.findall(r"<loc>\s*([^<\s]+)", sitemap.get("body") or "")[:200]]
+        return pages
 
     @staticmethod
     def _links(body: str, base: str) -> list[str]:
