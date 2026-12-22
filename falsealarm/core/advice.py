@@ -15,6 +15,11 @@ _ADVICE: dict[str, tuple[str, str]] = {
             "check that it is still inside the allowed folder."),
     "cmdi": ("CWE-78", "Call the program without a shell and pass arguments as a list, or use a library instead of a "
              "command. Validate the value against a strict pattern."),
+    "access-no-login": ("CWE-306", "Require a valid session on the server for this route, and return only the fields the page "
+                        "needs. Hiding it in the interface protects nothing."),
+    "access-other-account": ("CWE-639", "On every request, check on the server that the object belongs to the signed-in user, "
+                             "for example by adding the owner to the database query. Random ids alone are not a check."),
+    "access-admin": ("CWE-285", "Check the role on the server for every admin route, best in one place that covers all of them."),
     "open-redirect": ("CWE-601", "Redirect only to paths on your own site, or to hosts on a fixed list. Reject values that "
                       "start with //, /\\ or a scheme."),
     "cors-misconfig": ("CWE-942", "Compare the Origin header with a fixed list of exact origins. Do not echo it back, do not "

@@ -41,24 +41,27 @@ class PipelineManager:
             # Discovered URLs with parameters are what the injection checks need.
             "crawl": [*INPUT_CHECKS, "openredirect"],
             "wayback": [*INPUT_CHECKS, "openredirect"],
-            "js_analysis": [*INPUT_CHECKS, "cors"],
-            "openapi": [*INPUT_CHECKS, "cors"],
+            "js_analysis": ["access", *INPUT_CHECKS, "cors"],
+            "openapi": ["access", *INPUT_CHECKS, "cors"],
             "tech": ["vulnscan"],
             "portscan": ["httpprobe"],
         }
 
         self.depth_profiles = {
             "quick": ["httpprobe", "ssl"],
+            # What a single-page app talks to: find the API, see who may call it, test its inputs.
+            "api": ["httpprobe", "js_analysis", "openapi", "access", "cors", "graphql", "websocket",
+                    *(name for name in INPUT_CHECKS if name != "xss")],
             "normal": ["httpprobe", "ssl", "tech", "vulnscan", "cors", "favicon"],
             "deep": [
                 "httpprobe", "ssl", "tech", "vulnscan", "cors", "dirfuzz",
                 "websocket", "js_analysis", "wayback", "favicon", "graphql",
-                "crawl", "openapi", "openredirect", *INPUT_CHECKS,
+                "crawl", "openapi", "access", "openredirect", *INPUT_CHECKS,
             ],
             "insane": [
                 "dns", "subdomain", "portscan", "httpprobe", "ssl", "tech",
                 "vulnscan", "cors", "dirfuzz", "websocket", "js_analysis",
-                "wayback", "favicon", "graphql", "crawl", "openapi", "openredirect", *INPUT_CHECKS,
+                "wayback", "favicon", "graphql", "crawl", "openapi", "access", "openredirect", *INPUT_CHECKS,
             ],
         }
 
@@ -67,11 +70,12 @@ class PipelineManager:
 
     def get_allowed_modules(self) -> list[str]:
         """Return allowed modules in a stable, user-visible execution order."""
-        if self.config.modules and "all" not in self.config.modules and "quick" not in self.config.modules:
-            return self._canonicalize(self.config.modules)
-
         if "all" in self.config.modules:
             return list(self.depth_profiles["insane"])
+        if "api" in self.config.modules:  # may be combined: --api -m crawl
+            return self._canonicalize([*self.depth_profiles["api"], *(m for m in self.config.modules if m != "api")])
+        if self.config.modules and "quick" not in self.config.modules:
+            return self._canonicalize(self.config.modules)
 
         depth = "quick" if "quick" in self.config.modules else self.config.depth
         return list(self.depth_profiles.get(depth, self.depth_profiles["normal"]))

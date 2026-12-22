@@ -145,6 +145,7 @@ def run_scan(
     module: Optional[str] = typer.Option(None, "-m", "--module", help="Specific module(s) comma-separated"),
     all_modules: bool = typer.Option(False, "-A", "--all", help="Run all available modules"),
     quick: bool = typer.Option(False, "-q", "--quick", help="Quick scan (fast modules only)"),
+    api: bool = typer.Option(False, "--api", help="API scan: find the API behind a web app, check who may call it, test its inputs"),
     threads: int = typer.Option(50, "-t", "--threads", help="Concurrent tasks [default: 50]"),
     rate: int = typer.Option(30, "-r", "--rate", help="Max requests/second [default: 30]"),
     timeout: int = typer.Option(10, "--timeout", help="Request timeout seconds [default: 10]"),
@@ -167,6 +168,8 @@ def run_scan(
     crawl_pages: int = typer.Option(100, "--crawl-pages", help="crawl: maximum pages to request per site"),
     ports: Optional[str] = typer.Option(None, "--ports", help="portscan: ports to scan, e.g. 80,443,8000-8100 or 'all'"),
     openapi: Optional[str] = typer.Option(None, "--openapi", help="openapi: read this OpenAPI/Swagger file or URL"),
+    user2: Optional[list[str]] = typer.Option(None, "--user2", help="access: header of a second, ordinary account, e.g. 'Cookie: session=...' (repeatable). -b/-H is the first account"),
+    api_calls: Optional[int] = typer.Option(None, "--api-calls", help="How many discovered API calls the injection modules test [default: 50]"),
     test_writes: bool = typer.Option(False, "--test-writes", help="Also submit discovered POST/PUT/PATCH forms and API calls. Creates and changes data: use on a test system"),
     ignore: Optional[str] = typer.Option(None, "--ignore", help="File of accepted findings to leave out: one 'finding-id [url-pattern]' per line"),
     include_third_party_js: bool = typer.Option(False, "--include-third-party-js", help="Analyze third-party JavaScript assets (noisier)"),
@@ -221,6 +224,8 @@ def run_scan(
         "ports": ports,
         "openapi": openapi,
         "test_writes": test_writes or None,
+        "user2": user2 or None,
+        "api_calls": api_calls,
         "ignore": ignore,
         "oast": oast or None,
         "oast_server": oast_server,
@@ -238,7 +243,7 @@ def run_scan(
         asyncio.run(
             _run_scan(
                 url=url, target_list=target_list, config_file=config_file, profile=profile,
-                module=module, all_modules=all_modules, quick=quick, threads=threads, rate=rate,
+                module=",".join(filter(None, ["api" if api else "", module])) or None, all_modules=all_modules, quick=quick, threads=threads, rate=rate,
                 timeout=timeout, delay=delay, proxy=proxy, proxy_file=proxy_file, random_agent=random_agent,
                 include_third_party_js=include_third_party_js,
                 wordlist=wordlist, output=output, report=report, format_type=format_type, silent=silent, verbose=verbose,
@@ -433,6 +438,7 @@ async def _run_scan(
         # Credentials may have expired since: ones given now replace the old.
         restored.headers = config.headers or restored.headers
         restored.cookie = config.cookie or restored.cookie
+        restored.user2 = config.user2 or restored.user2
         config = restored
         targets = [scan["target"]]
 

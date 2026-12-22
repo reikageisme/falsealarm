@@ -2,10 +2,10 @@
   <img src="https://raw.githubusercontent.com/reikageisme/falsealarm/main/assets/Falsealarm.png" alt="FalseAlarm logo" width="600">
 
   <h1>FalseAlarm</h1>
-  <p><strong>Web reconnaissance and vulnerability detection for authorized pentests and bug bounty work.</strong></p>
+  <p><strong>Finds the API behind a web app, checks who may call it, and tests its inputs.<br>For authorized pentests and bug bounty work.</strong></p>
 
   <p>
-    <a href="https://pypi.org/project/falsealarm/"><img src="https://img.shields.io/badge/pypi-v1.8.0-2563eb?style=for-the-badge&logo=pypi&logoColor=white" alt="PyPI version"></a>
+    <a href="https://pypi.org/project/falsealarm/"><img src="https://img.shields.io/badge/pypi-v2.1.0-2563eb?style=for-the-badge&logo=pypi&logoColor=white" alt="PyPI version"></a>
     <a href="https://pypi.org/project/falsealarm/"><img src="https://img.shields.io/pypi/dm/falsealarm?style=for-the-badge&color=8b5cf6&label=downloads" alt="PyPI downloads"></a>
     <a href="https://github.com/reikageisme/falsealarm/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/reikageisme/falsealarm/ci.yml?branch=main&style=for-the-badge&label=tests" alt="CI status"></a>
     <a href="#license"><img src="https://img.shields.io/badge/license-MIT-16a34a.svg?style=for-the-badge" alt="License"></a>
@@ -24,12 +24,10 @@
 
 ---
 
-FalseAlarm runs recon as a pipeline: subdomains and ports feed live-host
-probing, live hosts feed fingerprinting, content discovery, API discovery and
-vulnerability checks. It runs community [nuclei](https://github.com/projectdiscovery/nuclei-templates)
-templates, re-verifies its own injection findings before reporting them, and
-filters catch-all pages so a site that answers `200` to everything does not fill
-your report with noise.
+A modern web page is empty HTML and a few megabytes of JavaScript. What matters is
+the API it talks to, and that is where most scanners stop. FalseAlarm reads the
+JavaScript, works out the API calls, asks each endpoint who is allowed in, and
+tests the inputs. It reports a problem only after proving it.
 
 > **Only scan systems you own or have written permission to test.**
 
@@ -39,32 +37,46 @@ your report with noise.
 
 **Why use it**
 
-- **Point it at a home page.** It crawls the site and reads the API out of the
-  JavaScript or the OpenAPI document, then tests the inputs it found. You do not
-  have to list URLs.
-- **Findings you can trust.** Injection findings are repeated in an irregular
-  order before they are reported, and 16 odd but safe sites in the test suite
-  must stay free of findings.
-- **Careful by default.** 30 requests per second, no log-out or delete links, no
-  submitting unknown forms, and your session never leaves the target.
-- **One command to a report** you can hand over: HTML, Markdown, SARIF or JSON.
+- **It reads the code, not just strings.** Wrappers, classes, hooks, stores and
+  imports are followed across files to the real method, URL and fields.
+- **It checks access.** Data without login, and one account reading another's:
+  give it two sessions and it compares the answers.
+- **Findings you can trust.** Each one is repeated and compared with a request
+  that must fail. Odd but safe sites are part of the test suite.
+- **Careful by default.** 30 requests per second, `GET` only for access checks, no
+  log-out or delete links, and your session never leaves the target.
 
-## What's new in v1.8.0
+### Measured on real products
 
-- **Stays on your target.** Earlier versions could put test payloads into forms
-  that post to another company's site, and could treat a look-alike domain as a
-  subdomain. **Update before your next scan.**
-- **Two new checks**: `lfi` (path traversal) and `cmdi` (OS command injection),
-  both reported only on proof.
-- **Tests the API, not only the pages.** `openapi` reads Swagger and OpenAPI
-  documents. REST paths such as `/books/{id}` and JSON logins are tested
-  automatically.
-- **Finds more SQL injection.** Blind injection in quoted values, brackets and
-  `LIKE` searches was missed before.
-- **Fewer false alarms.** Sites with alternating servers, random content, rate
-  limits or sporadic errors no longer look vulnerable.
-- **Reports you can act on.** Each finding has a `curl` command to repeat it, how
-  to fix it, and its CWE. `--ignore` leaves out findings you have accepted.
+The table compares what FalseAlarm reads from the published front end with the
+routes in the same product's server code. A front end does not use every route,
+so 100% is not possible.
+
+| Product | v1.8.0 | v2.1.0 | Server routes |
+|---|---:|---:|---:|
+| n8n | 0 (crashed) | **581** | 774 |
+| Flowise | 4 | **217** | 306 |
+| Unleash | 0 (crashed) | **149** | 254 |
+| Directus | 0 (crashed) | **143** | 270 |
+| Homebridge UI | 0 (crashed) | **121** | 158 |
+| Bull Board | 1 | **45** | 50 |
+
+Run it yourself from a source checkout: `python -m tests.benchmark.js_endpoints`.
+
+## What's new in v2.1.0
+
+- **New JavaScript engine.** A real parser replaces the regular expressions. It
+  loads up to 800 script files instead of 60 and no longer cuts off large ones.
+- **New `access` module and `--user2`.** Finds API data that needs no login,
+  objects of another account (IDOR), and admin endpoints open to ordinary users.
+- **`--api`** runs exactly what a web app's API needs, in one flag.
+- **Real values.** Injection checks use ids that exist instead of `1`.
+- **Fewer false secrets.** Translations and color names are no longer reported as
+  API keys.
+- **Stays on your target.** Earlier versions could put payloads into forms that
+  post to another company's site. **Update before your next scan.**
+- Also new: `lfi`, `cmdi` and `openapi` modules, and a `curl` command, fix and CWE
+  for each finding.
 
 Everything else is in the [changelog](https://github.com/reikageisme/falsealarm/blob/main/CHANGELOG.md).
 
@@ -72,8 +84,13 @@ Everything else is in the [changelog](https://github.com/reikageisme/falsealarm/
 
 ```bash
 pipx install falsealarm
-falsealarm templates update      # once: download the nuclei templates
-falsealarm scan -u https://target.example --depth deep -T auto --html report.html
+
+# the API behind a web app
+falsealarm scan -u https://app.example.com --api --html report.html
+
+# everything, with the community templates that fit the target
+falsealarm templates update
+falsealarm scan -u https://app.example.com --depth deep -T auto --html report.html
 ```
 
 <p align="center">
@@ -134,8 +151,9 @@ Pick modules with `-m name,name`, or a profile:
 | Profile | Runs |
 |---|---|
 | `-q` | `httpprobe`, `ssl` |
-| *(default)* | the above, `tech`, `vulnscan`, `cors`, `favicon` |
-| `--depth deep` | the above, `crawl`, `js_analysis`, `openapi`, `sqli`, `nosqli`, `ssti`, `xss`, `lfi`, `cmdi`, `openredirect`, `dirfuzz`, `wayback`, `websocket`, `graphql` |
+| `--api` | `httpprobe`, `js_analysis`, `openapi`, `access`, `cors`, `graphql`, `websocket`, `sqli`, `nosqli`, `ssti`, `lfi`, `cmdi` |
+| *(default)* | `httpprobe`, `ssl`, `tech`, `vulnscan`, `cors`, `favicon` |
+| `--depth deep` | the default, `crawl`, `js_analysis`, `openapi`, `access`, `sqli`, `nosqli`, `ssti`, `xss`, `lfi`, `cmdi`, `openredirect`, `dirfuzz`, `wayback`, `websocket`, `graphql` |
 | `-A` | all modules, adding `dns`, `subdomain`, `portscan` |
 
 | Module | What it does |
@@ -150,6 +168,7 @@ Pick modules with `-m name,name`, or a profile:
 | `dirfuzz` | Paths and `FUZZ` parameters, with catch-all and rate-limit filtering |
 | `crawl` | Pages, parameters and forms, from links, `robots.txt` and the sitemap (GET only) |
 | `js_analysis` | API endpoints and hardcoded secrets in JavaScript, including lazy chunks |
+| `access` | Who may call the API: data without login, other accounts' objects, admin endpoints |
 | `openapi` | Endpoints listed in OpenAPI 3 and Swagger 2 documents |
 | `wayback` | Archived URLs; those with parameters are tested |
 | `cors` | Origin reflection, null origin and credentialed misconfigurations |
@@ -166,37 +185,53 @@ Pick modules with `-m name,name`, or a profile:
 
 ## Usage
 
-### Find the API behind a single-page app
-
-A React or Vue login page has no HTML form, so there is nothing to crawl. Read
-the API out of its bundle instead:
+### Find the API behind a web app
 
 ```bash
-falsealarm scan -u https://app.example.com -m httpprobe,js_analysis
+falsealarm scan -u https://app.example.com --api
 ```
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/reikageisme/falsealarm/main/assets/api-discovery.svg" alt="API endpoints recovered from a JavaScript bundle with method, URL and fields, and the command to test the login API" width="900">
+  <img src="https://raw.githubusercontent.com/reikageisme/falsealarm/main/assets/api-discovery.svg" alt="Access findings, and the API endpoints read from JavaScript with method, URL, fields and who may call them" width="900">
 </p>
 
-If the API has an OpenAPI or Swagger document, `openapi` finds it at the usual
-places, or you can name it:
+This also works when all you can see is a login page: the JavaScript is public.
+If the address of the API is only decided in the browser, common places such as
+`/api` are tried.
+
+If there is an OpenAPI or Swagger document, `openapi` finds it at the usual places,
+or you can name it with `--openapi openapi.yaml`.
+
+`GET` endpoints with input and login calls are tested; by default 50 of them
+(`--api-calls`). Other `POST`, `PUT` and `PATCH` calls are only listed, because
+sending them can change data. On a test system, `--test-writes` includes them;
+`DELETE` is never sent. An API on another domain is listed, not tested.
+
+### Check who may call it
+
+Give the scan two accounts: `-b` or `-H` for the first, `--user2` for an ordinary
+second one. Use test accounts that each own some data.
 
 ```bash
-falsealarm scan -u https://app.example.com -m openapi,sqli,nosqli,lfi --openapi openapi.yaml
+falsealarm scan -u https://app.example.com --api \
+  -b "session=$ALICE" --user2 "Cookie: session=$BOB"
 ```
 
-When an injection module runs too, GET endpoints with input (query parameters and
-path values) and login calls are tested. Other POST, PUT and PATCH calls are only
-listed, because sending them can change data. On a test system, `--test-writes`
-includes them; DELETE is never sent. An API on another domain is listed with a
-reminder to check your scope, and not tested.
+| Finding | Proof |
+|---|---|
+| API returns private data without login | Secrets, or personal data of several people, in the answer to a request without a session |
+| One account can read another account's data | The object is missing from the second account's own list, yet it gets the same data, and a visitor does not |
+| Admin endpoint answers the second account | Same data for both accounts below `/admin` and similar paths |
+
+Reports name the fields, never the values. Without accounts, only the first check
+runs. Changing data as another user is not tested: do that by hand. Some data is
+public on purpose, so confirm with the owner before you report it.
 
 ### Test for injection
 
 ```bash
 # Crawl a site and test every parameter found
-falsealarm scan -u https://app.example.com -m crawl,openapi,sqli,nosqli,ssti,xss,lfi,cmdi
+falsealarm scan -u https://app.example.com -m crawl,js_analysis,openapi,sqli,nosqli,ssti,xss,lfi,cmdi
 
 # One URL: its parameters and the forms on the page
 falsealarm scan -u "https://app.example.com/item?id=1" -m sqli,nosqli,ssti,xss,lfi,cmdi
@@ -396,8 +431,8 @@ asyncio.run(main())
 ```
 
 To try changes safely, run the vulnerable test lab from a source checkout with
-`python -m tests.lab.app`
-and scan `http://127.0.0.1:8000`.
+`python -m tests.lab.app` (port 8000), or `python -m tests.lab.spa` (port 8001) for
+the access checks with the accounts `sid=alice` and `sid=bob`.
 
 A class that inherits `BaseModule` in `falsealarm/modules/` is discovered
 automatically.

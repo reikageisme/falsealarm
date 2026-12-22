@@ -72,6 +72,8 @@ class AsyncEngine:
         self._started = False
         self.stats = EngineStats()
         self._auth_headers = config.header_dict()
+        self._user2_headers = config.header_dict(getattr(config, "user2", None) or [])
+        self._isolated: aiohttp.ClientSession | None = None
         self._scope = ScopeGuard(config.scope, config.exclude_scope)
         self._max_body = max(1024, int(getattr(config, "max_body", 2_000_000)))
 
@@ -136,6 +138,18 @@ class AsyncEngine:
         )
 
         self._started = True
+
+    def has_identity(self, name: str) -> bool:
+        return name == "anonymous" or bool(self._user2_headers if name == "user2" else self._auth_headers)
+
+    def _without_cookies(self) -> aiohttp.ClientSession:
+        """A session that forgets cookies, so that one identity never borrows another's."""
+        if self._isolated is None or self._isolated.closed:
+            assert self._session is not None
+            self._isolated = aiohttp.ClientSession(
+                connector=self._session.connector, connector_owner=False, timeout=self._session.timeout,
+                trust_env=True, cookie_jar=aiohttp.DummyCookieJar())
+        return self._isolated
 
     def _may_authenticate(self, url: str) -> bool:
         """Credentials go to the target's own site and to hosts put in scope."""
@@ -215,6 +229,10 @@ class AsyncEngine:
         }
 
         keep_bytes = kwargs.pop("keep_bytes", False)
+        max_body = kwargs.pop("max_body", self._max_body)
+        # Whom to ask as: None (the scan's session), "anonymous", "user" or "user2".
+        identity = kwargs.pop("identity", None)
+        session = self._session if identity is None else self._without_cookies()
         max_retries = 2
         backoff_times = [0.5, 1.5]
 
@@ -241,8 +259,9 @@ class AsyncEngine:
                 # User-supplied auth headers / cookies win over fingerprint and
                 # per-request headers, so every request stays authenticated.
                 # Never hand them to other sites (crt.sh, web.archive.org, ...).
-                if self._auth_headers and self._may_authenticate(url):
-                    headers.update(self._auth_headers)
+                credentials = {"anonymous": {}, "user2": self._user2_headers}.get(identity or "", self._auth_headers)
+                if credentials and self._may_authenticate(url):
+                    headers.update(credentials)
 
                 # Get proxy for aiohttp
                 proxy = None
@@ -256,7 +275,7 @@ class AsyncEngine:
                 # Send request
                 self.stats.requests += 1
                 start_time = time.monotonic()
-                async with self._session.request(
+                async with session.request(
                     method,
                     target_url,
                     headers=headers,
@@ -275,15 +294,15 @@ class AsyncEngine:
                         # read(n) returns whatever has arrived so far, not n
                         # bytes, so keep reading until EOF or the cap.
                         buf = bytearray()
-                        while len(buf) <= self._max_body:
-                            chunk = await response.content.read(self._max_body + 1 - len(buf))
+                        while len(buf) <= max_body:
+                            chunk = await response.content.read(max_body + 1 - len(buf))
                             if not chunk:
                                 break
                             buf += chunk
                         raw = bytes(buf)
-                        if len(raw) > self._max_body:
+                        if len(raw) > max_body:
                             self.stats.truncated += 1
-                            raw = raw[: self._max_body]
+                            raw = raw[:max_body]
                         body = raw.decode(response.charset or "utf-8", errors="replace")
                     except Exception:
                         body = ""
@@ -466,6 +485,8 @@ class AsyncEngine:
 
     async def close(self) -> None:
         """Close the HTTP session and release resources."""
+        if self._isolated is not None:
+            await self._isolated.close()
         if self._session and not self._session.closed:
             await self._session.close()
             # Allow time for connections to close cleanly

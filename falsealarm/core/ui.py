@@ -29,7 +29,7 @@ from rich.table import Table as _RichTable
 from rich.text import Text
 
 from falsealarm.core.findings import SEVERITY_ORDER, Finding, collect_findings
-from falsealarm.core.js_endpoints import collect_api_calls
+from falsealarm.core.js_endpoints import collect_api_calls, who_may_call
 
 
 class Table(_RichTable):
@@ -362,27 +362,34 @@ def _view_crawl(items: list[dict]) -> Table:
     return t
 
 
-def print_api_calls(console: Console, items: list[dict]) -> None:
+def print_api_calls(console: Console, items: list[dict], who: dict[str, str] | None = None) -> None:
     """API requests recovered from JavaScript, plus how to test a login one."""
     calls = collect_api_calls(items)
     if not calls:
         return
-    table = _table("API endpoints", ("method", {"no_wrap": True, "style": "bold cyan"}), ("url", _URL),
-                   ("fields", {"overflow": "fold", "ratio": 2}))
+    who = who or {}
+    columns = [("method", {"no_wrap": True, "style": "bold cyan"}), ("url", _URL), ("fields", {"overflow": "fold", "ratio": 2})]
+    if who:
+        columns.append(("access", {"no_wrap": True}))
+        calls.sort(key=lambda c: who.get(c["url"], "") != "open" or c["method"] != "GET")
+    table = _table("API endpoints", *columns)
     for c in calls[:MAX_ROWS]:
         url = Text(c["url"])
         if c.get("external"):
             url.append("  (other domain: check scope)", style="yellow")
-        table.add_row(c["method"], url, ", ".join(c.get("body") or c.get("params") or []))
+        row = [c["method"], url, ", ".join(c.get("body") or c.get("params") or [])]
+        if who:
+            access = who.get(c["url"], "") if c["method"] == "GET" else ""
+            row.append(Text(access, style="yellow" if access == "open" else "dim"))
+        table.add_row(*row)
     console.print(table)
     if len(calls) > MAX_ROWS:
         console.print(Text(f"  … {len(calls) - MAX_ROWS:,} more API endpoints — export with -o results.json", style="dim"))
-    for c in calls:
-        if c.get("login") and not c.get("external"):
-            body = json.dumps({name: "test" for name in c["body"]})
-            console.print(Text("  login API, test it with:", style="dim"))
-            console.print(Text(f"  falsealarm scan -u {shlex.quote(c['url'])} -m sqli,nosqli -d {shlex.quote(body)}"),
-                          soft_wrap=True)
+    for c in [c for c in calls if c.get("login") and not c.get("external")][:2]:
+        body = json.dumps({name: "test" for name in c["body"]})
+        console.print(Text("  login API, test it with:", style="dim"))
+        console.print(Text(f"  falsealarm scan -u {shlex.quote(c['url'])} -m sqli,nosqli -d {shlex.quote(body)}"),
+                      soft_wrap=True)
     console.print()
 
 
@@ -456,7 +463,7 @@ VIEWS: dict[str, Callable[[list[dict]], Table]] = {
     "favicon": _view_favicon,
 }
 # Modules whose output is fully represented in the findings table.
-FINDING_ONLY = {"vulnscan", "openredirect", "sqli", "ssti", "nosqli", "xss", "lfi", "cmdi"}
+FINDING_ONLY = {"vulnscan", "openredirect", "sqli", "ssti", "nosqli", "xss", "lfi", "cmdi", "access"}
 
 
 def print_module_views(console: Console, results: dict[str, Any]) -> None:
@@ -471,7 +478,8 @@ def print_module_views(console: Console, results: dict[str, Any]) -> None:
         if module in ("js_analysis", "openapi") and not api_shown:
             api_shown = True
             print_api_calls(console, [i for name in ("js_analysis", "openapi")
-                                      for i in (results.get(name) or {}).get("data") or []])
+                                      for i in (results.get(name) or {}).get("data") or []],
+                            who_may_call((results.get("access") or {}).get("data") or []))
         if module == "openapi":
             continue
         view = VIEWS.get(module)

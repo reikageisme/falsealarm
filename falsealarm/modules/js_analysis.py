@@ -9,6 +9,21 @@ from falsealarm.core import js_endpoints
 from falsealarm.core.utils import canonical_url
 from falsealarm.modules.base import BaseModule, ModuleResult
 
+_PLACEHOLDER = re.compile(r"your|example|sample|dummy|placeholder|changeme|test|fake|x{4,}|0123456|123456789|abcdef", re.I)
+
+
+def _looks_random(value: str) -> bool:
+    """A generated key, not words: mixed character classes that change often."""
+    digits = sum(c.isdigit() for c in value)
+    if digits < 2 or len(set(value)) < 9:
+        return False
+    if re.fullmatch(r"[0-9a-f]{24,}|[0-9A-F]{24,}", value):
+        return True
+    if not (re.search(r"[a-z]", value) and re.search(r"[A-Z]", value)):
+        return False
+    kinds = ["d" if c.isdigit() else "u" if c.isupper() else "l" if c.islower() else "-" for c in value]
+    return sum(a != b for a, b in zip(kinds, kinds[1:])) >= len(value) * 0.35
+
 
 class JSAnalysisModule(BaseModule):
     name = "js_analysis"
@@ -40,8 +55,11 @@ class JSAnalysisModule(BaseModule):
         "Generic API Key Assignment": r'(?i)(?:api[_-]?key|secret|token|passwd|password)["\'`\s:=]{1,4}[0-9a-zA-Z\-_]{16,45}["\'`]',
     }
 
+    GENERIC = "Generic API Key Assignment"
+
     # Lazily loaded chunks are followed, within reason.
-    MAX_JS_FILES = 60
+    MAX_JS_FILES = 800
+    MAX_JS_BYTES = 12_000_000  # main bundles of 5 MB are common
 
     async def run(self, target: str) -> ModuleResult:
         self._start_timer()
@@ -70,28 +88,28 @@ class JSAnalysisModule(BaseModule):
 
             # 2. Download the scripts, then the chunks they load lazily. In a
             # single-page app most of the API client code lives in those chunks.
+            first = list(queue)
+            queue += [c for c in js_endpoints.chunk_urls(target, html_body, first)
+                      if c not in queue and self._same_origin(c, target)]
             seen = set(queue)
             while queue:
-                self.logger.info(f"Found {len(queue)} JS files. Analyzing...")
                 bodies = await asyncio.gather(*(self._fetch_js(url) for url in queue))
                 batch = {url: code for url, code in zip(queue, bodies) if code}
                 files.update(batch)
                 queue = []
                 for js_url, code in batch.items():
-                    for chunk in js_endpoints.chunk_urls(js_url, code):
+                    for chunk in js_endpoints.chunk_urls(js_url, code, first):
                         if chunk not in seen and len(seen) < self.MAX_JS_FILES and self._same_origin(chunk, target):
                             seen.add(chunk)
                             queue.append(chunk)
             stats["js_files_analyzed"] = len(files)
 
+            self.logger.info(f"Reading {len(files)} JavaScript file{'s' if len(files) != 1 else ''} "
+                             f"({sum(map(len, files.values())) / 1e6:.1f} MB)...")
             # 3. Analyse all files together; CPU-bound, so off the event loop.
             calls, paths = await asyncio.to_thread(js_endpoints.extract, list(files.items()), target)
             for source, code in files.items():
-                secrets = [
-                    {"type": name, "value": value}
-                    for name, pattern in self.SECRET_PATTERNS.items()
-                    for value in dict.fromkeys(re.findall(pattern, code))
-                ]
+                secrets = self._secrets(code)
                 stats["secrets_found"] += len(secrets)
                 endpoints = {canonical_url(c.url) for c in calls[source] if not c.external}
                 endpoints |= {canonical_url(u) for u in paths[source]}
@@ -116,9 +134,21 @@ class JSAnalysisModule(BaseModule):
 
         return self._make_result(target, results, stats)
 
+    @classmethod
+    def _secrets(cls, code: str) -> list[dict[str, str]]:
+        found = []
+        for name, pattern in cls.SECRET_PATTERNS.items():
+            for value in dict.fromkeys(re.findall(pattern, code)):
+                if _PLACEHOLDER.search(value):
+                    continue
+                if name == cls.GENERIC and not _looks_random(re.split(r"[\"'`]", value.rstrip("\"'`"))[-1]):
+                    continue  # secret:"Two-factor authentication"
+                found.append({"type": name, "value": value})
+        return found
+
     async def _fetch_js(self, url: str) -> str:
         try:
-            res = await self.engine.get(url)
+            res = await self.engine.get(url, max_body=self.MAX_JS_BYTES)
         except Exception as e:
             self.logger.debug(f"Failed to fetch {url}: {e}")
             return ""

@@ -40,16 +40,20 @@ class Submission:
     login: bool = False
     follow: bool = True
     headers: dict[str, str] = field(default_factory=dict)
+    values: list[str] = field(default_factory=list)  # what the PARAMs in the path stand for
 
     # -- where values can go ------------------------------------------------
     def points(self) -> list["Point"]:
-        found = [Point(self, "path", (i,), "1") for i in range(self.url.count(PARAM))]
+        found = [Point(self, "path", (i,), self._default(i)) for i in range(self.url.count(PARAM))]
         if self.kind:
             paths = leaf_paths(self.body) if self.kind == "json" else [(k,) for k in self.body]
             found += [Point(self, "body", p, _get(self.body, p)) for p in paths]
         found += [Point(self, "query", (k,), v) for k, v in dict(self.query).items()]
         return [p for p in found if p.where == "path" or not (
             str(p.path[-1]) in self.skip or _TOKENS.search(str(p.path[-1])))]
+
+    def _default(self, index: int) -> str:
+        return self.values[index] if index < len(self.values) else "1"
 
     def credentials(self) -> tuple["Point | None", "Point | None"]:
         points = [p for p in self.points() if p.where != "path"]
@@ -72,7 +76,7 @@ class Submission:
         parts = self.url.split(PARAM)
         url = parts[0]
         for i, part in enumerate(parts[1:]):
-            url += quote(str(by_where["path"].get((i,), "1")), safe="") + part
+            url += quote(str(by_where["path"].get((i,), self._default(i))), safe="") + part
         if self.query:
             url += "?" + urlencode(_pairs(self.query, by_where["query"]))
         if not self.kind:
@@ -164,11 +168,12 @@ def from_api_call(engine: Any, call: dict) -> Submission:
     parsed = urlparse(call["url"].replace(PARAM, "\0"))
     url = urlunparse(parsed._replace(query="", fragment="")).replace("\0", PARAM)
     query = [(k, "1" if "\0" in v else v) for k, v in parse_qsl(parsed.query, keep_blank_values=True)]
-    query += [(name, "1") for name in call.get("params") or [] if name not in dict(query)]
-    body = {name: _sample(name) for name in call.get("body") or []}
+    samples = call.get("samples") or {}
+    query += [(name, str(samples.get(name, "1"))) for name in call.get("params") or [] if name not in dict(query)]
+    body = {name: samples.get(name, _sample(name)) for name in call.get("body") or []}
     kind = ("form" if call.get("form") else "json") if body and call["method"] != "GET" else ""
     return Submission(engine, call["method"], url, query, kind, body, login=bool(call.get("login")),
-                      follow=call["method"] == "GET")
+                      follow=call["method"] == "GET", values=call.get("values") or [])
 
 
 async def find_submissions(engine: Any, config: Any, module: str, target: str) -> list[Submission]:

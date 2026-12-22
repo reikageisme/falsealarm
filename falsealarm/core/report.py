@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from falsealarm.core.findings import collect_findings
-from falsealarm.core.js_endpoints import collect_api_calls
+from falsealarm.core.js_endpoints import collect_api_calls, who_may_call
 from falsealarm.core.utils import canonical_url, get_timestamp
 
 
@@ -112,12 +112,14 @@ class PentestReport:
         lines.append(", ".join(f"`{name}`" for name in sorted(set(tech_names))) or "No technology signature matched.")
 
         api_calls = collect_api_calls(js_results + cls._items(results, "openapi"))
+        who = who_may_call(cls._items(results, "access"))
         if api_calls:
-            lines.extend(["", "## API endpoints", "", "| Method | URL | Fields |", "|---|---|---|"])
+            lines.extend(["", "## API endpoints", "", "| Method | URL | Fields | Access |", "|---|---|---|---|"])
             for call in api_calls[:200]:
                 note = " (other domain)" if call.get("external") else ""
+                access = who.get(call["url"], "") if call["method"] == "GET" else ""
                 fields = ", ".join(call.get("body") or call.get("params") or [])
-                lines.append(f"| {call['method']} | `{call['url']}`{note} | {fields} |".replace("\n", " "))
+                lines.append(f"| {call['method']} | `{call['url']}`{note} | {fields} | {access} |".replace("\n", " "))
 
         lines.extend(["", "## Candidate entry points", ""])
         if endpoints:

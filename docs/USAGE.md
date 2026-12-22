@@ -133,6 +133,9 @@ falsealarm scan -u "https://app.example.com/s?q=x" -m sqli --sqli-technique erro
 | `--sqli-technique` | `error,boolean,time` (default: error,boolean; +time on `--depth deep`). |
 | `--sqli-delay` | Seconds for time-based probes. |
 | `-X, --method` / `-d, --data` | Inject into an explicit request body (JSON or form), e.g. a JSON login API. |
+| `--api` | Only what a web app's API needs; may be combined with `-m`. |
+| `--user2` | Header of a second, ordinary account for the `access` checks (repeatable). |
+| `--api-calls` | How many discovered API calls the injection modules test (default 50). |
 | `--openapi` | OpenAPI/Swagger file or URL for the `openapi` module, instead of looking for one. |
 | `--test-writes` | Also send discovered POST/PUT/PATCH forms and calls. Changes data: test systems only. |
 | `--ports` | Ports for `portscan`: `80,443,8000-8100` or `all`. |
@@ -144,6 +147,9 @@ falsealarm scan -u "https://app.example.com/s?q=x" -m sqli --sqli-technique erro
 # NoSQL injection (operator injection + login bypass) and SSTI
 falsealarm scan -u "https://app.example.com/item?id=1" -m nosqli
 falsealarm scan -u "https://app.example.com/page?name=x" -m ssti
+
+# Who may call the API? (two accounts)
+falsealarm scan -u https://app.example.com --api -b "session=$ALICE" --user2 "Cookie: session=$BOB"
 
 # Path traversal and OS command injection
 falsealarm scan -u "https://app.example.com/download?file=a.pdf" -m lfi,cmdi

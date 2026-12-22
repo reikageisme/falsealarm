@@ -78,6 +78,7 @@ def test_all_selects_every_discovered_module_name():
         "graphql",
         "crawl",
         "openapi",
+        "access",
         "openredirect",
         "sqli",
         "ssti",
@@ -113,3 +114,9 @@ def test_all_profile_matches_auto_discovered_modules():
 
     config = ScanConfig(target="example.com", modules=["all"])
     assert set(PipelineManager(config).get_allowed_modules()) == discovered
+
+
+def test_api_scan_can_be_combined():
+    allowed = PipelineManager(ScanConfig(target="a.test", modules=["api", "crawl"])).get_allowed_modules()
+    assert {"js_analysis", "openapi", "access", "sqli", "crawl"} <= set(allowed)
+    assert "dirfuzz" not in allowed and "api" not in allowed

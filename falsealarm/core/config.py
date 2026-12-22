@@ -65,6 +65,10 @@ class ScanConfig:
     # explicit request body for injection (-d/--data), e.g. a JSON login API
     # OpenAPI/Swagger file or URL to read instead of looking for one
     openapi: str | None = None
+    # headers of a second, less privileged account ("Cookie: ...") for the access checks
+    user2: list[str] = field(default_factory=list)
+    # discovered API calls the injection checks may test
+    api_calls: int = 50
     # also submit discovered POST/PUT/PATCH forms and API calls
     test_writes: bool = False
     # file of accepted findings to leave out of every report
@@ -87,16 +91,16 @@ class ScanConfig:
         filtered_data = {k: v for k, v in data.items() if k in valid_keys}
         return cls(**filtered_data)
 
-    def header_dict(self) -> dict[str, str]:
-        """Parse ``headers`` ("Name: value") and ``cookie`` into a dict."""
+    def header_dict(self, headers: list[str] | None = None) -> dict[str, str]:
+        """Parse *headers* ("Name: value"), by default ``headers`` and ``cookie``, into a dict."""
         out: dict[str, str] = {}
-        for raw in self.headers:
+        for raw in self.headers if headers is None else headers:
             if ":" not in raw:
                 continue
             name, value = raw.split(":", 1)
             if name.strip():
                 out[name.strip()] = value.strip()
-        if self.cookie:
+        if self.cookie and headers is None:
             out["Cookie"] = f"{out['Cookie']}; {self.cookie}" if "Cookie" in out else self.cookie
         return out
 

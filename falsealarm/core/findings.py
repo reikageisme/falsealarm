@@ -168,6 +168,14 @@ def is_ignored(finding: Finding) -> bool:
                for rule, pattern in _IGNORED)
 
 
+def access_finding(item: dict[str, Any]) -> Finding:
+    return Finding(
+        str(item.get("severity") or "medium"), str(item.get("title")), str(item.get("url")), "access",
+        f"access-{item.get('issue')}", evidence=tuple(str(e) for e in item.get("evidence") or ()),
+        curl=str(item.get("curl") or ""),
+    )
+
+
 def _is_local(url: Any) -> bool:
     host = urlparse(str(url)).hostname or ""
     return host == "localhost" or host.startswith("127.")
@@ -218,10 +226,14 @@ def collect_findings(results: dict[str, Any], include_ignored: bool = False) -> 
 
     for item in _items(results, "js_analysis"):
         for secret in item.get("secrets") or []:
-            value = str(secret.get("value", ""))
+            value = str(secret.get("value", "")).rstrip("\"'`")
+            value = value[max(value.rfind(q) for q in "\"'`") + 1:]
             masked = value[:6] + "…" if len(value) > 8 else value
+            # A key of an unknown kind is often one that browsers are meant to have.
+            generic = str(secret.get("type", "")).startswith("Generic API")
             found.append(Finding(
-                "high", f"Potential client-side secret: {secret.get('type', 'unknown')}",
+                "medium" if generic else "high", "Possible API key in JavaScript" if generic else
+                f"Potential client-side secret: {secret.get('type', 'unknown')}",
                 _loc(item.get("source")) or "JavaScript asset",
                 "js_analysis", "js-secret", evidence=(masked,) if masked else (),
             ))
@@ -262,6 +274,8 @@ def collect_findings(results: dict[str, Any], include_ignored: bool = False) -> 
                 "medium", "WebSocket accepts connections from any site", str(item.get("url")), "websocket",
                 "websocket-origin", evidence=(f"Origin: {item['any_origin']} was accepted with the session cookie",),
             ))
+
+    found += [access_finding(item) for item in _items(results, "access") if item.get("type") == "access_finding"]
 
     for item in _items(results, "openapi"):
         if item.get("public"):

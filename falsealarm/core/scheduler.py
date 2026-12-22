@@ -271,6 +271,8 @@ class ScanScheduler:
 
                         # Extract new targets for downstream
                         new_targets = self._extract_downstream_targets(current_module, result.data)
+                        if current_module in ("js_analysis", "openapi"):
+                            self._note_endpoints(current_target, result.data)
                         if current_module in {"crawl", "js_analysis", "openapi", "wayback"}:
                             vars(self.engine).setdefault("discovered_urls", set()).update(new_targets)
                             # The page itself was requested by the user: test it too.
@@ -281,6 +283,9 @@ class ScanScheduler:
 
                         downstreams = pipeline.get_downstream(current_module)
                         for ds in downstreams:
+                            if ds == "access":  # looks at the endpoints of a site together
+                                queue.append((ds, current_target))
+                                continue
                             for nt in new_targets if ds != "cors" else self._cors_targets(current_module, result.data,
                                                                                           new_targets):
                                 queue.append((ds, nt))
@@ -407,6 +412,15 @@ class ScanScheduler:
             return allowed
         return deduped
 
+    def _note_endpoints(self, target: str, data: list) -> None:
+        """Tell the access module about every endpoint. It may complete the calls, for all later modules."""
+        from falsealarm.core.js_endpoints import collect_api_calls
+
+        known = vars(self.engine).setdefault("api_endpoints", {}).setdefault(target.rstrip("/"), [])
+        have = {(c["method"], c["url"]) for c in known}
+        known += [c for c in collect_api_calls(data) if (c["method"], c["url"]) not in have
+                  and not c.get("external") and self._scope.allows(c["url"])]
+
     def _api_targets(self, data: list) -> list[str]:
         """Queue API calls: the URL is the target, the engine remembers the rest."""
         from falsealarm.core.js_endpoints import PARAM, safe_calls
@@ -414,7 +428,11 @@ class ScanScheduler:
 
         known = vars(self.engine).setdefault("api_calls", {})
         targets = []
-        for call in safe_calls(data, getattr(self.config, "test_writes", False)):
+        calls = safe_calls(data, getattr(self.config, "test_writes", False), 10_000)
+        limit = getattr(self.config, "api_calls", 50)
+        if len(calls) > limit:
+            self.logger.info(f"The injection checks test {limit} of {len(calls)} API calls that take input (--api-calls).")
+        for call in calls[:limit]:
             url = canonical_url(call["url"].replace(PARAM, "1"))
             if call["method"] == "GET" and call.get("params"):  # tell it apart from the bare page
                 url += ("&" if "?" in url else "?") + "&".join(f"{quote(p)}=1" for p in call["params"])

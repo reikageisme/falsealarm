@@ -1,5 +1,6 @@
 """FalseAlarm Scan Modules"""
 
+from .access import AccessModule
 from .base import BaseModule
 from .cmdi import CommandInjectionModule
 from .cors import CORSModule
@@ -45,6 +46,7 @@ __all__ = [
     "SQLiModule",
     "SSTIModule",
     "NoSQLiModule",
+    "AccessModule",
     "CrawlModule",
     "OpenAPIModule",
     "LFIModule",

@@ -4,7 +4,43 @@ All notable changes to FalseAlarm are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [1.8.0] - 2026-12-22
+## [2.1.0] - 2026-12-22
+
+FalseAlarm now concentrates on one thing: the API behind a web app. There is no
+version 2.0.
+
+### Added
+- **New JavaScript engine** (`core/js_program.py`). Files are parsed with
+  tree-sitter and read together: names are resolved through scopes, imports,
+  classes, webpack modules, React hooks, Vue stores and Angular services, and
+  functions that pass their arguments on to a request are followed to every
+  caller. On six published products it finds 1,256 of 1,812 server routes; the
+  old one found 5. `tests/benchmark` repeats the measurement.
+- **`access` module.** Asks every `GET` endpoint without login and as each account
+  given, and reports private data without login, objects of another account
+  (IDOR/BOLA) and admin endpoints open to an ordinary account.
+- `--user2` for the second account, `--api` for an API-only scan, `--api-calls` to
+  test more than 50 discovered calls.
+- The API table shows who may call each endpoint.
+- API base URLs known only at runtime are found by trying the usual places.
+- Injection checks use ids and field values taken from the application.
+
+### Fixed
+- `js_analysis` crashed on strings that look like broken URLs, which are common in
+  libraries, and then reported nothing. This affected four of the six products.
+- It stopped after 60 files and cut files off at 2 MB. The limits are now 800 files
+  and 12 MB each.
+- It missed scripts imported as `"./chunk.js"` and those of Next.js.
+- 42 of 46 "Generic API Key" findings in real products were words. These keys must
+  now look generated, and are rated medium.
+
+### Changed
+- New dependencies: `tree-sitter` and `tree-sitter-javascript`. Wheels exist for
+  Linux, macOS and Windows.
+- Reading a very large app (20 MB of JavaScript) takes about 20 seconds and 1 GB of
+  memory.
+
+## [1.8.0] - 2026-12-22 (published as part of 2.1.0)
 
 ### Security
 - **Payloads could reach other sites.** Forms whose action is on another site

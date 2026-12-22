@@ -7,3 +7,5 @@ beautifulsoup4>=4.12
 aiosqlite>=0.20
 pyyaml>=6.0
 certifi
+tree-sitter>=0.25
+tree-sitter-javascript>=0.23
