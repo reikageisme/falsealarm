@@ -7,7 +7,7 @@ proxies. Configured entirely from environment variables so no key is ever
 written to disk:
 
     LLM_API_KEY    bearer token (also accepts OPENAI_API_KEY)
-    LLM_API_BASE   base URL incl. /v1, e.g. http://192.168.10.103:20128/v1
+    LLM_API_BASE   base URL incl. /v1, e.g. http://localhost:4000/v1
                    (also accepts OPENAI_API_BASE / OPENAI_BASE_URL)
     FALSEALARM_LLM model spec "<provider>/<model>" or "<model>",
                    e.g. openai/Combo1   (also accepts LLM_MODEL / OPENAI_MODEL)

@@ -159,9 +159,9 @@ User defaults live in `~/.falsealarm/config.yaml` (`falsealarm config init`).
 ### AI triage with a custom LLM
 
 ```bash
-export FALSEALARM_LLM="openai/Combo1"
+export FALSEALARM_LLM="openai/your-model"
 export LLM_API_KEY="<key>"
-export LLM_API_BASE="http://192.168.10.103:20128/v1"
+export LLM_API_BASE="http://localhost:4000/v1"
 falsealarm scan -u https://app.example.com -A --ai-triage
 ```
 
@@ -194,18 +194,18 @@ Terminal output is plain text automatically when stdout is not a TTY; set
 ## Workflow 7 — Continuous monitoring
 
 FalseAlarm can alert only on **what changed** since the last scan — new
-subdomains, new open ports, new findings. Pair `--diff` with `--notify`:
+subdomains, new open ports, new findings. Pair `--diff` with `--notify-type`:
 
 ```bash
-falsealarm scan -u example.com -A --diff --notify
+falsealarm scan -u example.com -A --diff \
+  --notify-type discord --notify-webhook "$WEBHOOK_URL"
 ```
 
-Configure the webhook (Discord / Slack / Telegram) via environment or profile,
-then schedule it with cron or a systemd timer:
+Slack and Telegram work too, and the settings can live in a config profile. Then schedule it with cron or a systemd timer:
 
 ```cron
 # Every night at 02:00 — only pings you when the attack surface changes
-0 2 * * *  falsealarm scan -u example.com -A --diff --notify >> ~/falsealarm.log 2>&1
+0 2 * * *  falsealarm scan -u example.com -A --diff --notify-type discord --notify-webhook "$WEBHOOK_URL" >> ~/falsealarm.log 2>&1
 ```
 
 This is the "set it and forget it" habit: the tool watches an asset and stays

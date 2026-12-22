@@ -1,523 +1,350 @@
 <div align="center">
-  <picture>
-    <source srcset="assets/Falsealarm.png" media="(prefers-color-scheme: dark)">
-    <source srcset="assets/Falsealarm.png" media="(prefers-color-scheme: light)">
-    <img src="assets/Falsealarm.png" alt="FalseAlarm Logo" width="600" style="image-rendering: -webkit-optimize-contrast; image-rendering: crisp-edges;">
-  </picture>
+  <img src="https://raw.githubusercontent.com/reikageisme/falsealarm/main/assets/Falsealarm.png" alt="FalseAlarm logo" width="600">
 
-  <br/>
-  <h1>FalseAlarm: Advanced Async Web Reconnaissance Framework</h1>
-  <p><strong>An out-of-the-box, Polyglot (Python + Go) & AI-Ready Attack Surface Mapping Engine.</strong></p>
+  <h1>FalseAlarm</h1>
+  <p><strong>Web reconnaissance and vulnerability detection for authorized pentests and bug bounty work.</strong></p>
 
   <p>
-    <a href="https://pypi.org/project/falsealarm/"><img src="https://img.shields.io/pypi/v/falsealarm?style=for-the-badge&logo=pypi&logoColor=white&color=2563eb" alt="PyPI version" /></a>
-    <a href="https://pypi.org/project/falsealarm/"><img src="https://img.shields.io/pypi/dm/falsealarm?style=for-the-badge&color=8b5cf6&label=downloads" alt="PyPI downloads" /></a>
-    <a href="https://github.com/reikageisme/falsealarm/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-16a34a.svg?style=for-the-badge" alt="license" /></a>
-    <a href="https://github.com/reikageisme/falsealarm/stargazers"><img src="https://img.shields.io/github/stars/reikageisme/falsealarm?style=for-the-badge&color=eab308" alt="stars" /></a>
-    <a href="https://github.com/reikageisme/falsealarm/network/members"><img src="https://img.shields.io/github/forks/reikageisme/falsealarm?style=for-the-badge&color=blue" alt="forks" /></a>
-    <a href="https://github.com/reikageisme/falsealarm/issues"><img src="https://img.shields.io/github/issues/reikageisme/falsealarm?style=for-the-badge&color=e67e22" alt="open issues" /></a>
-    <img src="https://img.shields.io/badge/python-3.10+-blue?style=for-the-badge&logo=python&logoColor=white" alt="Python Version">
-    <img src="https://img.shields.io/badge/go-1.20+-00ADD8?style=for-the-badge&logo=go&logoColor=white" alt="Go Version">
+    <a href="https://pypi.org/project/falsealarm/"><img src="https://img.shields.io/pypi/v/falsealarm?style=for-the-badge&logo=pypi&logoColor=white&color=2563eb" alt="PyPI version"></a>
+    <a href="https://pypi.org/project/falsealarm/"><img src="https://img.shields.io/pypi/dm/falsealarm?style=for-the-badge&color=8b5cf6&label=downloads" alt="PyPI downloads"></a>
+    <a href="https://github.com/reikageisme/falsealarm/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/reikageisme/falsealarm/ci.yml?branch=main&style=for-the-badge&label=tests" alt="CI status"></a>
+    <a href="#license"><img src="https://img.shields.io/badge/license-MIT-16a34a.svg?style=for-the-badge" alt="License"></a>
+    <img src="https://img.shields.io/badge/python-3.10+-blue?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.10+">
   </p>
 
-  <p>
-    <em>Developed by <a href="https://github.com/reikageisme">ReiKage (reikageisme)</a> & The Open Source InfoSec Community.</em>
-  </p>
-
-  <a href="#philosophy--the-problem-it-solves">Philosophy</a> •
   <a href="#quickstart">Quickstart</a> •
-  <a href="#core-features">Features</a> •
-  <a href="#module-ecosystem">Modules</a> •
   <a href="#installation">Installation</a> •
-  <a href="#environment-variables">Environment</a> •
-  <a href="#usage-guide">Usage Guide</a> •
-  <a href="#ai-triage-integration">AI Triage</a> •
-  <a href="#contributing">Contributing</a> •
-  <a href="CHANGELOG.md">Changelog</a> •
-  <a href="#license">License</a>
+  <a href="#modules">Modules</a> •
+  <a href="#usage">Usage</a> •
+  <a href="#reports-and-ci">Reports &amp; CI</a> •
+  <a href="#ai-triage">AI triage</a> •
+  <a href="#configuration">Configuration</a> •
+  <a href="https://github.com/reikageisme/falsealarm/blob/main/CHANGELOG.md">Changelog</a>
 </div>
 
 ---
 
-## Philosophy & The Problem It Solves
+FalseAlarm runs recon as a pipeline: subdomains and ports feed live-host
+probing, live hosts feed fingerprinting, content discovery, API discovery and
+vulnerability checks. It runs community [nuclei](https://github.com/projectdiscovery/nuclei-templates)
+templates, re-verifies its own injection findings before reporting them, and
+filters catch-all pages so a site that answers `200` to everything does not fill
+your report with noise.
 
-Traditional scanning tools are inherently flawed for modern web architectures. They operate synchronously, consume excessive memory, and lack the heuristic intelligence required to bypass Next-Gen Web Application Firewalls (WAFs). 
+> **Only scan systems you own or have written permission to test.**
 
-FalseAlarm was engineered from the ground up to solve this. By combining a Python `asyncio` orchestrator with a high-performance Go (`fasthttp`) worker engine, dynamic YAML vulnerability templates, and intelligent plugin auto-discovery, FalseAlarm allows operators to map vast attack surfaces at blistering speeds with streaming real-time NDJSON feedback.
+## What's new in v1.6.0
 
-Accordingly, Human-In-The-Loop (HITL) control is a core design principle of FalseAlarm. Operators retain granular control during execution with non-destructive graceful handling across all async subprocesses via `Ctrl+C` interrupt handlers.
+- **API discovery from JavaScript.** Reads the request calls in minified Vite,
+  webpack and esbuild bundles and lists method, URL, parameters and JSON fields.
+- **Complete responses.** Since v1.3.0 large pages could be cut off at random,
+  hiding findings. **Rescan targets you scanned with v1.3.0 – v1.5.2.**
+- Works on Python 3.10 again, and prebuilt Go engines ship with each release.
 
----
+Everything else is in the [changelog](https://github.com/reikageisme/falsealarm/blob/main/CHANGELOG.md).
 
 ## Quickstart
 
 ```bash
 pipx install falsealarm
-falsealarm templates update          # one-time: community nuclei templates
-falsealarm scan -u https://target.example -T ~/.falsealarm/nuclei-templates/http \
-  --tags cve,exposure --html report.html
+falsealarm templates update      # once: download the nuclei templates
+falsealarm scan -u https://target.example --html report.html \
+  -T ~/.falsealarm/nuclei-templates/http --tags cve,exposure
 ```
 
 <p align="center">
-  <img src="assets/demo.svg" alt="FalseAlarm terminal output: findings streamed as they are confirmed, then a severity summary" width="900">
+  <img src="https://raw.githubusercontent.com/reikageisme/falsealarm/main/assets/demo.svg" alt="Terminal output: findings as they are confirmed, then a summary by severity" width="900">
 </p>
 
-While a scan runs, a live status bar shows the current module, a progress bar
-(e.g. `1,129/2,052 templates`), live req/s, HTTP status mix and findings by
-severity. Findings print the moment they are confirmed; the run ends with a
-summary panel and a severity-sorted findings table. Without a TTY (CI, `> log`)
-or with `--no-progress`, output is a plain scrolling log with no ANSI codes.
-
-<p align="center">
-  <img src="assets/report.png" alt="Self-contained HTML report with severity cards and filterable findings" width="900">
-</p>
-
-`--html report.html` writes a single self-contained file (no external assets,
-works offline, attacker-controlled values escaped, strict CSP) that you can
-attach to a ticket or send to a client.
-
----
-
-## Environment Variables
-
-For leveraging private AI triage models and custom API endpoints, FalseAlarm automatically reads your configuration from `.env`. Create or update your `.env` file in the project root:
-
-```bash
-# Create local .env file
-cat << 'EOF' > .env
-GEMINI_API_KEY="your_google_gemini_api_key_here"
-GEMINI_MODEL="gemini-3.1-pro-preview"   # optional, this is the default
-OPENAI_API_KEY="your_openai_api_key_here"
-ANTHROPIC_API_KEY="your_anthropic_api_key_here"
-EOF
-```
-
----
-
-## Core Features
-
-### Polyglot & High-Performance Engine
-* **Python Orchestrator + Native Go Engine:** High-speed directory and parameter fuzzing powered by `fasthttp` in Go, with real-time NDJSON line-by-line streaming.
-* **Full Asynchronous I/O:** Built on `aiohttp` and `asyncio`, capable of sustaining thousands of concurrent connections with minimal CPU footprint.
-* **Token Bucket Rate Limiting:** Millisecond-precision traffic control with automatic HTTP 429 backoff handling.
-* **Auto-Discovery Plugin Architecture:** Drop any custom `.py` module inheriting `BaseModule` into `falsealarm/modules/` for instant execution without touching core code.
-
-### Stealth & Evasion
-* **Proxy Orchestration:** Native support for chained HTTP and SOCKS5 proxies (e.g., Tor network) with automatic node health checks.
-* **Dynamic Fingerprinting:** Automated rotation of `User-Agent` and HTTP headers (Accept, Accept-Language, Accept-Encoding) to blend into legitimate traffic profiles. The Go fuzzing engine now honours the same proxy, rate limit, and User-Agent as the Python core.
-* **Smart Catch-All & Baseline Calibration:** Heuristic analysis to calculate response baselines, filtering out wildcard DNS and soft-404 traps.
-
-> **Injection family:** `sqli`, `nosqli` and `ssti` share one framework —
-> they enumerate URL/query parameters, HTML form fields, **and explicit JSON /
-> form request bodies** (`-d/--data`), login forms and **JSON login APIs**
-> included, inject per-engine payloads, and **re-verify every candidate** before
-> reporting. They are *detectors*: hand confirmed findings to `sqlmap` /
-> `tplmap` for exploitation.
-
-#### JSON login API auth-bypass
-
-Modern SPAs log in through a JSON API (`POST /api/auth/login`), which has no
-HTML form to crawl. Point `sqli`/`nosqli` straight at it with the body:
-
-```bash
-# NoSQL operator bypass ({"email":{"$ne":null}}) and SQL tautology, re-verified
-falsealarm scan -u "https://app.example.com/api/auth/login" -m sqli,nosqli \
-  -d '{"email":"a@b.com","password":"x"}'
-
-# custom method / headers (content-type handled automatically)
-falsealarm scan -u "https://app.example.com/api/login" -m nosqli -X POST \
-  -H "X-Env: staging" -d '{"user":"a","pass":"b"}'
-```
-
-A SQL-tautology hit is reported as `sqli`, a NoSQL-operator hit as `nosqli`.
-
-### Authenticated & Scoped Scanning
-* **Authenticated scans:** pass `-H "Authorization: Bearer …"` (repeatable) and/or `-b "session=…"`; every request in every module stays authenticated.
-* **Scope guard:** `--scope example.com,*.example.com,10.0.0.0/8` keeps the scan — including auto-discovered subdomains, redirects and JS endpoints — inside the authorised scope; `--exclude-scope` blocks hosts.
-* **User defaults:** `falsealarm config init` writes `~/.falsealarm/config.yaml` (rate, headers, scope, templates…), applied to every scan; profiles and CLI flags override it.
-* **Parallel targets:** `--parallel N` scans N targets at once; history, `--diff` and `--resume` share one home database no matter the working directory.
-
-### Out-of-Band Testing (interactsh / OAST)
-`vulnscan` can run nuclei's blind SSRF/RCE/XXE templates that rely on an
-out-of-band callback (`{{interactsh-url}}`). With `--oast`, FalseAlarm
-registers with a public interactsh server (or your own via `--oast-server`),
-substitutes callback hostnames, and reports a finding only when the target
-actually calls back (DNS/HTTP). This turns ~430 otherwise-skipped templates
-into runnable checks.
-
-```bash
-pip install 'falsealarm[oast]'          # adds the cryptography dependency
-falsealarm scan -u https://target -m vulnscan -T ~/.falsealarm/nuclei-templates/http \
-  --tags ssrf,rce --oast
-# self-hosted interactsh:
-falsealarm scan -u https://target -m vulnscan --oast --oast-server oast.mydomain.com --oast-token "$TOKEN"
-```
-
-### SQL / NoSQL / Template Injection & Login Bypass
-* **Four techniques:** error-based (DBMS error signatures), boolean-based blind (response-similarity), time-based blind (with a second confirmation probe to rule out slow apps), and classic authentication bypass on login forms.
-* **Finds parameters for you:** URL query parameters and HTML form fields (GET and POST), including login forms.
-* **Low false positives:** every candidate is re-verified before it becomes a finding. It is a *detector*, not a dumper — hand confirmed findings to `sqlmap` for extraction.
-
-```bash
-# Probe a parameter and any forms on the page (error + boolean by default)
-falsealarm scan -u "https://app.example.com/item?id=1" -m sqli
-
-# Add time-based blind (slower) and raise the delay
-falsealarm scan -u "https://app.example.com/search?q=x" -m sqli --sqli-technique error,boolean,time --sqli-delay 8
-
-# Test a login form for ' OR '1'='1 auth bypass
-falsealarm scan -u "https://app.example.com/login" -m sqli
-```
-
-### Reporting & CI
-* **Live terminal dashboard:** progress, real-time req/s, status-code mix and findings by severity; nuclei-style one-line findings you can copy straight into a report.
-* **Shareable HTML report** (`--html`), Markdown handoff (`--report`), SARIF for GitHub code scanning, JSON/JSONL/CSV.
-* **CI gate:** `--fail-on high` exits with code `2` when a finding at or above that severity is found.
-* **Unix-friendly:** `--pipe` streams NDJSON on stdout (logs on stderr); honours `NO_COLOR` / `FORCE_COLOR`.
-
-### Intelligence & State Management
-* **Multi-Target & CIDR Support:** Scan individual URLs (`-u`), input lists (`-iL targets.txt`), or full IP network blocks (`192.168.1.0/24`).
-* **YAML Configuration Profiles:** Save and reuse scan presets (`falsealarm scan -c profile.yaml -p stealth`).
-* **AI-Ready Triage:** Direct integration with LLMs (Gemini / Anthropic / OpenAI) to automatically parse scan results and prioritize high-impact vulnerabilities.
-* **SQLite State Tracking:** Non-blocking WAL-mode SQLite database with automatic retry timeouts for scan history and state persistence.
-* **Bundled AI Agent Skill:** Install maintained FalseAlarm operating and development guidance for Codex, Claude, or a project-local agent.
-
----
-
-## Module Ecosystem
-
-FalseAlarm's architecture is strictly modular with dynamic plugin discovery. Each component can run in isolation or orchestrated together via the `-A` (All) flag.
-
-| Module Core | Tactical Capability | OPSEC Level | Status |
-|-------------|---------------------|-------------|:------:|
-| `dns` | Deep Record Enumeration (A, AAAA, MX, NS, TXT, SOA, AXFR, SPF, DMARC) | Passive/Active | Production |
-| `subdomain` | Subdomain Enumeration via crt.sh (OSINT) + DNS brute-force with wildcard filtering | Active | Production |
-| `httpprobe` | Liveness Probing + Similarity Hashing for false positive reduction | Active | Production |
-| `tech` | Fingerprinting (CMS, Frameworks, WAF, CDN) via Headers & DOM | Active | Production |
-| `dirfuzz` | Polyglot (Go + Python) High-Speed Path/Directory Fuzzing (NDJSON Streaming) | Aggressive | Production |
-| `js_analysis` | API discovery in JS bundles (method, URL, body fields, `baseURL`, lazy chunks) & hardcoded secrets (same-origin by default) | Active | Production |
-| `cors` | Strict CORS Misconfiguration Analysis & Exploit Verification | Active | Production |
-| `portscan` | Async TCP/UDP Port Scanner (Nmap alternative for L7 chains) | Aggressive | Production |
-| `websocket` | WebSocket (WS/WSS) Discovery & Message Fuzzing | Active | Production |
-| `vulnscan` | **Nuclei-compatible** template scanner — runs the community `nuclei-templates` (≈9k HTTP templates) plus bundled checks | Aggressive | Production |
-| `favicon` | Favicon hashing (Shodan `mmh3` + `sha256`) for asset pivoting | Active | Production |
-| `graphql` | GraphQL endpoint discovery & introspection-exposure check | Active | Production |
-| `openredirect` | Open-redirect probing across common redirect parameters | Active | Production |
-| `sqli` | SQL injection detection — error / boolean / time-based + **login auth-bypass** (`' OR '1'='1`), every hit re-verified | Aggressive | Production |
-| `ssti` | Server-side template injection — arithmetic evaluation across Jinja2/Twig/Freemarker/ERB/Velocity/…, double-confirmed | Aggressive | Production |
-| `nosqli` | NoSQL injection — MongoDB operator injection (`[$ne]`), `$where` JS boolean, error-based, and **login auth-bypass** | Aggressive | Production |
-
----
+Without `-T`, only a few bundled templates run, so do download the community set.
 
 ## Installation
 
-> **TL;DR:** `pipx install falsealarm` and you are scanning in under a minute.
-> The Go engine auto-downloads on first use — no Go toolchain required.
-
-### Option 1 — From PyPI (recommended)
+**pipx (recommended, also on Kali and Debian)**
 
 ```bash
-pip install --upgrade falsealarm
-falsealarm scan -u example.com -q
-```
-
-Optional AI-agent skill installation:
-
-```bash
-# Codex user skill (default)
-falsealarm install-skill --target codex
-
-# Other supported destinations
-falsealarm install-skill --target claude
-falsealarm install-skill --target project
-```
-
-The skill is bundled in the Python package, but installation into an agent's
-home or project directory is explicit. Use `--force` to update an existing
-copy, or `--destination <path>` for a custom final skill directory.
-
-On Debian / Kali / Ubuntu, PEP 668 blocks a system-wide `pip install`
-(`externally-managed-environment`). Use **pipx** (best for a CLI tool) or a
-virtual environment:
-
-```bash
-# pipx keeps FalseAlarm in its own isolated environment
 pipx install falsealarm
-
-# ...or a plain venv
-python3 -m venv .venv && source .venv/bin/activate && pip install falsealarm
+pipx upgrade falsealarm          # later, to update
 ```
 
-Optional Shodan-compatible favicon hashing:
+Optional extras:
+
+| Extra | Adds |
+|---|---|
+| `falsealarm[oast]` | Out-of-band (interactsh) templates |
+| `falsealarm[favicon]` | Shodan-compatible favicon hashes |
+| `falsealarm[all]` | Both |
 
 ```bash
-pipx install "falsealarm[favicon]"
+pipx install 'falsealarm[all]'
 ```
 
-> On first run the high-speed Go fuzzing engine auto-downloads a prebuilt
-> binary from the latest [GitHub Release](https://github.com/reikageisme/falsealarm/releases).
-> If none is available it falls back gracefully to the pure-Python fuzzing
-> engine, so FalseAlarm always works out of the box.
-
-### Option 2 — From source (for development)
+**From source**
 
 ```bash
-git clone https://github.com/reikageisme/falsealarm.git
-cd falsealarm
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -e .
-
-# Optionally compile the Go fuzzing engine locally (else it is auto-fetched)
-python -m falsealarm build-engine
+git clone https://github.com/reikageisme/falsealarm.git && cd falsealarm
+python3 -m venv .venv && source .venv/bin/activate
+pip install -e '.[all]'
 ```
 
-### Option 3 — Docker
-
-The Dockerfile compiles the Go engine during the build automatically.
+**Docker**
 
 ```bash
-git clone https://github.com/reikageisme/falsealarm.git
-cd falsealarm
-docker build -t reikageisme/falsealarm .
-docker run -it --rm reikageisme/falsealarm scan -u example.com -A
+docker run -it --rm ghcr.io/reikageisme/falsealarm scan -u https://target.example -q
 ```
 
----
-
-## Usage Guide
-
-The FalseAlarm CLI is built for speed and intuition.
-
-### Pre-Pentest Workflow
-
-FalseAlarm produces a repeatable attack-surface baseline before manual testing
-begins. Start with the least intrusive profile and expand only when the rules
-of engagement authorize active enumeration.
+**Go engine (optional).** Directory fuzzing works out of the box in Python. For
+the faster Go engine run this once; it compiles with Go if you have it, and
+otherwise downloads a prebuilt binary:
 
 ```bash
-# Fast baseline: live HTTP services and TLS/security-header posture
-falsealarm scan -u example.com -q --report quick-baseline.md
-
-# Application mapping: fingerprinting, archived URLs, JavaScript endpoints,
-# CORS, WebSockets, directory discovery, and template checks
-falsealarm scan -u example.com --depth deep --report attack-surface.md
-
-# Full authorized reconnaissance: DNS, subdomains, ports, and every web module
-falsealarm scan -u example.com -A --adaptive-rate --diff \
-  -o falsealarm.sarif -f sarif --report pentest-handoff.md
+falsealarm build-engine
 ```
 
-The Markdown handoff separates automated evidence from a prioritized manual
-testing queue. A clean automated scan is not evidence that an application is
-secure; authorization, session, business-logic, and authenticated workflows
-still require a human tester and an intercepting proxy.
+## Modules
 
-JavaScript analysis is same-origin by default to keep findings inside scope and
-reduce vendor-library noise. Use `--include-third-party-js` only when the rules
-of engagement explicitly include external assets or supply-chain review.
+Pick modules with `-m name,name`, or a profile:
 
-### Nuclei Templates
+| Profile | Runs |
+|---|---|
+| `-q` | `httpprobe`, `ssl` |
+| *(default)* | the above, `tech`, `vulnscan`, `cors`, `favicon` |
+| `--depth deep` | the above, `dirfuzz`, `js_analysis`, `wayback`, `websocket`, `graphql`, `openredirect`, `sqli`, `nosqli`, `ssti` |
+| `-A` | all modules, adding `dns`, `subdomain`, `portscan` |
 
-`vulnscan` runs [nuclei](https://github.com/projectdiscovery/nuclei-templates)
-HTTP templates directly: `path`/`raw` requests, payloads (batteringram,
-pitchfork, clusterbomb), multi-step requests with dynamic extractors, and
-`word`/`regex`/`status`/`size`/`binary`/`dsl` matchers. Every request still
-goes through FalseAlarm's rate limiter, proxies, and adaptive backoff.
+| Module | What it does |
+|---|---|
+| `dns` | DNS records, SPF, DMARC, DKIM and zone-transfer check |
+| `subdomain` | crt.sh lookup plus DNS brute force with wildcard filtering |
+| `portscan` | TCP connect scan of common ports, or your own list (`ports:` in a profile) |
+| `httpprobe` | Live HTTP services, titles, servers, redirects |
+| `ssl` | TLS certificate, HTTPS redirect and security headers |
+| `tech` | Frameworks, CMS, servers, WAF and CDN |
+| `vulnscan` | Nuclei-compatible HTTP templates |
+| `dirfuzz` | Paths and `FUZZ` parameters, with catch-all and rate-limit filtering |
+| `js_analysis` | API endpoints and hardcoded secrets in JavaScript, including lazy chunks |
+| `wayback` | Archived URLs |
+| `cors` | Origin reflection, null origin and credentialed misconfigurations |
+| `openredirect` | Common redirect parameters |
+| `graphql` | GraphQL endpoints and exposed introspection |
+| `websocket` | WebSocket endpoints |
+| `favicon` | Favicon hashes for asset pivoting |
+| `sqli` | SQL injection: error, boolean, time based, and login bypass |
+| `nosqli` | NoSQL operator and `$where` injection, and login bypass |
+| `ssti` | Template injection in Jinja2, Twig, Freemarker, ERB, Velocity and others |
+
+## Usage
+
+### Find the API behind a single-page app
+
+A React or Vue login page has no HTML form, so there is nothing to crawl. Read
+the API out of its bundle instead:
 
 ```bash
-# One-time: fetch the community templates (~/.falsealarm/nuclei-templates)
-falsealarm templates update
+falsealarm scan -u https://app.example.com -m httpprobe,js_analysis
+```
 
-# See how many of them FalseAlarm can run and why the rest are skipped
-falsealarm templates validate ~/.falsealarm/nuclei-templates/http
+```text
+API endpoints found in JavaScript
+method   url                                              fields
+POST     https://app.example.com/api/auth/login           email, password
+GET      https://app.example.com/api/problems             q, page
+GET      https://app.example.com/api/problems/{param}
 
-# Scan with high/critical CVE templates only
-falsealarm scan -u https://example.com -m vulnscan \
+  login API, test it with:
+  falsealarm scan -u https://app.example.com/api/auth/login -m sqli,nosqli -d '{"email": "test", "password": "test"}'
+```
+
+`js_analysis` only downloads JavaScript; it never calls the API it finds. An API
+on another domain is listed with a reminder to check your scope.
+
+### Test for injection
+
+```bash
+# URL parameters and any forms on the page
+falsealarm scan -u "https://app.example.com/item?id=1" -m sqli,nosqli,ssti
+
+# JSON API: each field is tested, including login bypass
+falsealarm scan -u https://app.example.com/api/auth/login -m sqli,nosqli \
+  -d '{"email":"a@b.com","password":"x"}'
+
+# Add time-based detection (slower)
+falsealarm scan -u "https://app.example.com/search?q=x" -m sqli \
+  --sqli-technique error,boolean,time --sqli-delay 8
+```
+
+`ssti` covers URL parameters and forms, not `-d` bodies. These modules detect;
+to demonstrate impact, continue with `sqlmap` or `tplmap`.
+
+### Run nuclei templates
+
+```bash
+falsealarm scan -u https://target.example -m vulnscan \
   -T ~/.falsealarm/nuclei-templates/http --tags cve -s high,critical
 
-# Mix your own templates with the bundled ones
-falsealarm scan -u https://example.com -m vulnscan -T ./my-templates,bundled
+# which templates can run, and why the rest are skipped
+falsealarm templates validate ~/.falsealarm/nuclei-templates/http
 ```
 
-Templates that need features FalseAlarm does not run yet (out-of-band
-interactsh callbacks, `flow:` scripting, headless/DNS/TCP protocols) are
-**skipped and counted** instead of being run with half the logic, so they can't
-produce false positives. `dos` and `fuzz` tagged templates are excluded unless
-you request them with `--tags`.
+About 77% of the community HTTP templates run, 81% with `--oast`. Templates that
+need `flow:`, a browser or another protocol are skipped and counted rather than
+half-executed. `dos` and `fuzz` templates run only if you ask with `--tags`.
 
-### Standard Reconnaissance
+`--oast` enables blind SSRF, RCE and XXE templates. They report only when the
+target really calls back. By default callbacks go to a **public** interactsh
+server; use your own with `--oast-server` and `--oast-token`.
+
 ```bash
-# 1. Comprehensive mapping (All modules)
-falsealarm scan -u example.com -A
+falsealarm scan -u https://target.example -m vulnscan --oast --tags ssrf \
+  -T ~/.falsealarm/nuclei-templates/http
+```
 
-# 2. Targeted modular scan (DNS and Tech only)
-falsealarm scan -u example.com -m dns,tech
+### Stay logged in, stay in scope
 
-# 3. Multi-target file or CIDR range scan
+```bash
+falsealarm scan -u https://app.example.com --depth deep \
+  -H "Authorization: Bearer $TOKEN" -b "session=$SID" \
+  --scope example.com --exclude-scope payments.example.com
+```
+
+`--scope` accepts hosts (including their subdomains), `*.wildcards`, CIDR ranges
+and URL prefixes. It filters your targets and every host the scan discovers. It
+does not stop a single request from following a redirect to another host.
+
+### Rate and load
+
+The default is 30 requests per second. Behind a CDN, or on a small server, go
+lower and let the scanner back off on `429` and `503`:
+
+```bash
+falsealarm scan -u https://target.example -r 10 --adaptive-rate
+```
+
+### Lists, pipes and monitoring
+
+```bash
 falsealarm scan -iL targets.txt -q
 falsealarm scan -u 192.168.1.0/24 -m portscan,httpprobe
 
-# 4. Quick mode (Bypasses heavy fuzzing for rapid overview)
-falsealarm scan -u example.com -q
+# NDJSON in a pipeline
+echo example.com | falsealarm --pipe -m httpprobe | jq -r .url | falsealarm --pipe -m tech
+
+# report what changed since the last scan of the same target
+falsealarm scan -u example.com --diff \
+  --notify-type discord --notify-webhook "$WEBHOOK_URL"
+
+falsealarm list-scans
+falsealarm scan --resume <scan-id>
 ```
 
-### Stealth & High-Speed Fuzzing
-```bash
-# Rate limited with Tor network proxy and randomized headers
-falsealarm scan -u example.com -A -r 15 -t 20 --proxy socks5://127.0.0.1:9050 --random-agent
+More recipes are in the [usage guide](https://github.com/reikageisme/falsealarm/blob/main/docs/USAGE.md); `falsealarm scan --help`
+lists every option.
 
-# High-intensity Go-accelerated Directory Fuzzing
-falsealarm scan -u http://example.com/FUZZ -m dirfuzz -t 100 -w common.txt
+## Reports and CI
 
-# Recursive content discovery (dig into discovered directories)
-falsealarm scan -u http://example.com -m dirfuzz --recursion-depth 2
-```
+| Option | Output |
+|---|---|
+| `--html report.html` | One self-contained file: filterable findings, assets and API endpoints |
+| `--report report.md` | Markdown handoff with a manual testing queue |
+| `-o out.json -f json` | Raw data; also `jsonl`, `csv`, `txt`, `sarif` |
+| `--fail-on high` | Exit code `2` if a finding is at least this severe |
 
-### CI/CD Security Gate
+<p align="center">
+  <img src="https://raw.githubusercontent.com/reikageisme/falsealarm/main/assets/report.png" alt="HTML report with severity cards and filterable findings" width="900">
+</p>
 
 ```yaml
-# .github/workflows/falsealarm.yml
+# GitHub Actions
 - run: pipx install falsealarm && falsealarm templates update
 - run: |
     falsealarm scan -u "$STAGING_URL" -m httpprobe,vulnscan \
       -T ~/.falsealarm/nuclei-templates/http --tags exposure,misconfig \
-      -o falsealarm.sarif -f sarif --html falsealarm.html --fail-on high
+      -o falsealarm.sarif -f sarif --fail-on high
 ```
 
-The step fails (exit code `2`) on any high/critical finding; upload the SARIF
-file to GitHub code scanning and the HTML file as a build artifact.
+A clean scan does not prove an application is secure. Authorization, business
+logic and session handling still need a human tester.
 
-### Pipe Mode & Tool Chaining (NDJSON)
-FalseAlarm reads targets from stdin and streams NDJSON results to stdout with
-`--pipe` (logs go to stderr), so it composes with the rest of your toolkit:
+## AI triage
+
+`--ai-triage` sends the scan results to a language model and prints a prioritized
+summary. Results can contain sensitive data about your target, so choose a
+provider you may share it with, or a local model.
 
 ```bash
-# Chain FalseAlarm stages together
-echo example.com | falsealarm --pipe -m httpprobe | jq -r .url \
-  | falsealarm --pipe -m tech,vulnscan
+# any OpenAI-compatible endpoint: OpenAI, LiteLLM, vLLM, Ollama, ...
+export FALSEALARM_LLM="openai/your-model"
+export LLM_API_KEY="your-key"
+export LLM_API_BASE="http://localhost:4000/v1"
 
-# Feed it from other recon tools
-subfinder -d example.com | falsealarm --pipe -m httpprobe -o live.jsonl -f jsonl
+falsealarm scan -u https://target.example --ai-triage
 ```
 
-### Data Management & Profiles
-```bash
-# Load scan parameters from a YAML profile
-falsealarm scan -c profile.yaml -p stealth
+`OPENAI_API_KEY`, `OPENAI_BASE_URL` and `OPENAI_MODEL` work too. If none of these
+is set, Gemini is used through `GEMINI_API_KEY` (and optionally `GEMINI_MODEL`).
 
-# Export results to JSON for CI/CD pipelines
-falsealarm scan -u example.com -A -o results.json -f json
+To teach a coding agent how to use FalseAlarm, run
+`falsealarm install-skill --target claude` (or `codex`, `project`).
 
-# Export SARIF for GitHub Code Scanning and security CI pipelines
-falsealarm scan -u example.com -A -o falsealarm.sarif -f sarif
+## Configuration
 
-# Produce a pentester handoff with attack surface, priorities, and a manual test queue
-falsealarm scan -u example.com -A --report pentest-report.md
+`falsealarm config init` writes `~/.falsealarm/config.yaml`. Its `default` profile
+applies to every scan; command-line options win over it.
 
-# List historical scans
-falsealarm list-scans
-
-# Inspect every installed module before choosing a scan profile
-falsealarm modules
-
-# Continue a scan that was interrupted or paused
-falsealarm scan --resume <scan-id>
+```yaml
+default:
+  rate: 20
+  templates: ["~/.falsealarm/nuclei-templates/http"]
+  exclude_tags: ["intrusive"]
+stealth:
+  rate: 5
+  adaptive_rate: true
 ```
-
----
-
-## AI Triage Integration
-
-FalseAlarm introduces an AI Triage layer that analyzes scan outputs, filters
-noise, and highlights chained exploit paths.
-
-**Any OpenAI-compatible endpoint** works — a local gateway (LiteLLM, vLLM,
-Ollama `/v1`), a proxy, or OpenAI itself — configured from environment
-variables (no key is written to disk):
 
 ```bash
-export FALSEALARM_LLM="openai/Combo1"              # provider/model (or just a model)
-export LLM_API_KEY="<your-key>"
-export LLM_API_BASE="http://192.168.10.103:20128/v1"
-falsealarm scan -u example.com -A --ai-triage
+falsealarm scan -u https://target.example -c ~/.falsealarm/config.yaml -p stealth
 ```
 
-`OPENAI_API_KEY` / `OPENAI_BASE_URL` / `OPENAI_MODEL` are accepted as aliases.
-When an OpenAI-compatible endpoint is configured it takes precedence; otherwise
-FalseAlarm falls back to Gemini (`GEMINI_API_KEY`).
+Scan history and templates live in `~/.falsealarm` as well. Move it with
+`FALSEALARM_HOME`; `falsealarm config path` shows the locations in use.
 
-**Execute scan with AI Triage:**
-```bash
-falsealarm scan -u example.com -A --ai-triage
-```
-
-The default triage model is `gemini-3.1-pro-preview`. Override it with the
-`GEMINI_MODEL` environment variable — for example `gemini-3.8-flash` for
-cheaper, faster triage:
-
-```bash
-GEMINI_MODEL=gemini-3.8-flash falsealarm scan -u example.com -A --ai-triage
-```
-
----
-
-## Python API Integration
-
-FalseAlarm is fully extensible. You can import its async core directly into your own security orchestration scripts.
+## Python API
 
 ```python
 import asyncio
-from falsealarm.core.config import ScanConfig
-from falsealarm.core.engine import AsyncEngine
-from falsealarm.modules.techdetect import TechDetectModule
 
-async def automate_recon():
-    # 1. Define scanning parameters
-    config = ScanConfig(
-        target="example.com",
-        modules=["tech"],
-        threads=20,
-        timeout=10
-    )
-    
-    # 2. Initialize the asynchronous networking core
-    engine = AsyncEngine(config)
-    
-    # 3. Instantiate and execute the specific module
-    module = TechDetectModule(config, engine)
-    results = await module.run()
-    
-    print(f"[+] Discovered Technologies: {results}")
-    await engine.close()
+from falsealarm import AsyncEngine, FalseAlarmLogger, ScanConfig, TechDetectModule
 
-if __name__ == "__main__":
-    asyncio.run(automate_recon())
+
+async def main():
+    target = "https://target.example"
+    config = ScanConfig(target=target, rate=10)
+    async with AsyncEngine(config) as engine:
+        module = TechDetectModule(engine=engine, db=None, config=config, logger=FalseAlarmLogger(silent=True))
+        result = await module.run(target)
+    print(result.data)
+
+
+asyncio.run(main())
 ```
 
----
+A class that inherits `BaseModule` in `falsealarm/modules/` is discovered
+automatically.
 
 ## Contributing
 
-We welcome contributions from the InfoSec community. Whether it's adding new YAML vulnerability templates, optimizing the async core, or fixing bugs, please review our [CONTRIBUTING.md](CONTRIBUTING.md) guidelines before submitting a Pull Request.
-
-### Code of Conduct
-Please note that this project is released with a Contributor Code of Conduct. By participating in this project you agree to abide by its terms. See [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
-
----
+Bug reports, templates and modules are welcome. See
+[CONTRIBUTING.md](https://github.com/reikageisme/falsealarm/blob/main/CONTRIBUTING.md) and the
+[Code of Conduct](https://github.com/reikageisme/falsealarm/blob/main/CODE_OF_CONDUCT.md).
 
 ## License
 
 Copyright (c) 2026 **ReiKage (`reikageisme`)** & FalseAlarm Security Engine Contributors.
 
-This project is a combination of open-source components under the **MIT License** (see [LICENSE-MIT](LICENSE-MIT)) and framework additions licensed under the **Research & Security Assessment License** (see [LICENSE](LICENSE)).
+This project is a combination of open-source components under the **MIT License** (see [LICENSE-MIT](https://github.com/reikageisme/falsealarm/blob/main/LICENSE-MIT)) and framework additions licensed under the **Research & Security Assessment License** (see [LICENSE](https://github.com/reikageisme/falsealarm/blob/main/LICENSE)).
 
----
+## Legal
 
-## Legal Disclaimer & Ethics
-
-FalseAlarm is an offensive security tool designed strictly for authorized penetration testing, academic research, and lawful bug bounty programs.
-
-Executing Layer 7 reconnaissance and fuzzing attacks against infrastructure without explicit, written authorization is illegal. The developers assume zero liability for any misuse, damage, or legal consequences resulting from the deployment of this tool.
-
-*Hack ethically. Stay authorized.*
+FalseAlarm is for authorized penetration testing, research and lawful bug bounty
+programs. Scanning systems without explicit permission is illegal. The authors
+accept no liability for misuse or damage.

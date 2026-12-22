@@ -84,5 +84,6 @@ Thank you for contributing!
 ## Releasing (maintainers)
 
 Set the new version in `pyproject.toml` and `falsealarm/__init__.py`, add its
-`CHANGELOG.md` section, and merge to `main`. The `Release` workflow tests it and
+`CHANGELOG.md` section, **update the README for the new version** ("What's new",
+options, modules; `tests/test_docs.py` checks it), and merge to `main`. The `Release` workflow tests it and
 publishes to PyPI, GHCR and GitHub Releases; do not push tags by hand.

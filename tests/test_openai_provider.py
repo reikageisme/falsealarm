@@ -30,12 +30,12 @@ def test_parse_model_spec(spec, expected):
 def test_configured_from_falsealarm_llm_env(monkeypatch):
     monkeypatch.setenv("FALSEALARM_LLM", "openai/Combo1")
     monkeypatch.setenv("LLM_API_KEY", "key-9router")
-    monkeypatch.setenv("LLM_API_BASE", "http://192.168.10.103:20128/v1")
+    monkeypatch.setenv("LLM_API_BASE", "http://localhost:4000/v1")
     assert OpenAIProvider.is_configured()
     p = OpenAIProvider()
     assert p.model == "Combo1"
-    assert p.base_url == "http://192.168.10.103:20128/v1"
-    assert p.endpoint == "http://192.168.10.103:20128/v1/chat/completions"
+    assert p.base_url == "http://localhost:4000/v1"
+    assert p.endpoint == "http://localhost:4000/v1/chat/completions"
     assert p.api_key == "key-9router"
 
 
