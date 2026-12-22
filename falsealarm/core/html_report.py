@@ -175,6 +175,9 @@ class HTMLReport:
         path_rows = [[f'<td class="{_status_class(i.get("status"))}">{_e(i.get("status"))}</td>',
                       f'<td class="u">{_e(i.get("url"))}</td>', f"<td>{_e(i.get('length'))}</td>"]
                      for i in _items(results, "dirfuzz")]
+        crawl_rows = [[f"<td><b>{_e(i.get('method', 'GET'))}</b></td>", f"<td class='u'>{_e(i.get('url'))}</td>",
+                       f"<td>{_e(', '.join(i.get('params') or []))}</td>"]
+                      for i in _items(results, "crawl") if i.get("params")]
         endpoints = sorted({str(e) for i in _items(results, "js_analysis") for e in i.get("endpoints") or []}
                            | {str(i.get("url")) for i in _items(results, "wayback") if i.get("url")})
         api_rows = [[f"<td><b>{_e(c['method'])}</b></td>",
@@ -216,6 +219,7 @@ class HTMLReport:
 {_section("Open ports", ["Host", "Port", "Edge"], port_rows)}
 {_section("Subdomains", ["Domain", "Source"], sub_rows)}
 {_section("Discovered paths", ["Status", "URL", "Size"], path_rows)}
+{_section("Pages with parameters and forms", ["Method", "URL", "Fields"], crawl_rows)}
 {_section("API endpoints (from JavaScript)", ["Method", "URL", "Fields"], api_rows)}
 {"<h2>Endpoints</h2>" + endpoint_html if endpoints else ""}
 

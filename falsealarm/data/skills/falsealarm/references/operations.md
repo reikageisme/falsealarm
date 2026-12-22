@@ -52,7 +52,7 @@ Current depth profiles are:
 | --- | --- | --- |
 | `-q` / `--depth quick` | `httpprobe`, `ssl` | Small HTTP/TLS baseline |
 | default / `--depth normal` | quick plus `tech`, `vulnscan`, `cors`, `favicon` | Active web assessment |
-| `--depth deep` | normal plus `dirfuzz`, `websocket`, `js_analysis`, `wayback`, `graphql`, `openredirect`, `sqli` | Broad application mapping |
+| `--depth deep` | normal plus `dirfuzz`, `websocket`, `js_analysis`, `wayback`, `graphql`, `openredirect`, `crawl`, `sqli`, `nosqli`, `ssti`, `xss` | Broad application mapping |
 | `-A` / `--depth insane` | deep plus `dns`, `subdomain`, `portscan` | Full active reconnaissance |
 
 `vulnscan` runs nuclei HTTP templates: `falsealarm templates update`, then
@@ -68,6 +68,10 @@ re-verified. They are detectors — hand confirmed findings to sqlmap / tplmap.
 `--scope`/`--exclude-scope`. AI triage: `FALSEALARM_LLM`/`LLM_API_BASE`/
 `LLM_API_KEY` (OpenAI-compatible) or `GEMINI_API_KEY`. User defaults:
 `falsealarm config init`.
+
+`crawl` (GET only, `--crawl-pages`) feeds pages with parameters and login pages to
+the injection modules; use `-m crawl,sqli,xss` to test a whole site. Credentials
+given with `-H`/`-b` are sent only to the target site and hosts in `--scope`.
 
 Use `-m name1,name2` when the user needs an exact module set. FalseAlarm
 auto-discovers installed modules, so prefer `modules` output over a memorized

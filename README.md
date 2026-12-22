@@ -33,13 +33,28 @@ your report with noise.
 
 > **Only scan systems you own or have written permission to test.**
 
-## What's new in v1.6.0
+<p align="center">
+  <img src="https://raw.githubusercontent.com/reikageisme/falsealarm/main/assets/pipeline.svg" alt="Hosts are found, probed, mapped by the crawler and JavaScript analysis, then checked for vulnerabilities" width="900">
+</p>
 
-- **API discovery from JavaScript.** Reads the request calls in minified Vite,
-  webpack and esbuild bundles and lists method, URL, parameters and JSON fields.
-- **Complete responses.** Since v1.3.0 large pages could be cut off at random,
-  hiding findings. **Rescan targets you scanned with v1.3.0 – v1.5.2.**
-- Works on Python 3.10 again, and prebuilt Go engines ship with each release.
+**Why use it**
+
+- **Point it at a home page.** It crawls the site and reads the API out of the
+  JavaScript, then tests the parameters it found. You do not have to list URLs.
+- **Findings you can trust.** Injection findings are re-verified, and XSS counts
+  only when the parsed page proves it.
+- **Careful by default.** 30 requests per second, no log-out or delete links, no
+  submitting unknown forms, and your session never leaves the target.
+- **One command to a report** you can hand over: HTML, Markdown, SARIF or JSON.
+
+## What's new in v1.7.0
+
+- **Crawler and XSS detection.** `crawl` finds pages, parameters and forms for the
+  injection checks; `xss` finds reflected cross-site scripting.
+- **Security fix.** Since v1.3.0, `-H` and `-b` values were also sent to `crt.sh`
+  and `web.archive.org`. **If you ran `-A`, `--depth deep`, `subdomain` or
+  `wayback` with them, revoke those sessions and tokens.**
+- Redirects no longer leave `--scope`.
 
 Everything else is in the [changelog](https://github.com/reikageisme/falsealarm/blob/main/CHANGELOG.md).
 
@@ -48,13 +63,14 @@ Everything else is in the [changelog](https://github.com/reikageisme/falsealarm/
 ```bash
 pipx install falsealarm
 falsealarm templates update      # once: download the nuclei templates
-falsealarm scan -u https://target.example --html report.html \
+falsealarm scan -u https://target.example --depth deep --html report.html \
   -T ~/.falsealarm/nuclei-templates/http --tags cve,exposure
 ```
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/reikageisme/falsealarm/main/assets/demo.svg" alt="Terminal output: findings as they are confirmed, then a summary by severity" width="900">
+  <img src="https://raw.githubusercontent.com/reikageisme/falsealarm/main/assets/demo.svg" alt="Terminal summary: four critical and four medium findings, each with its location and evidence" width="900">
 </p>
+<p align="center"><em>The bundled test lab, scanned from its home page.</em></p>
 
 Without `-T`, only a few bundled templates run, so do download the community set.
 
@@ -109,7 +125,7 @@ Pick modules with `-m name,name`, or a profile:
 |---|---|
 | `-q` | `httpprobe`, `ssl` |
 | *(default)* | the above, `tech`, `vulnscan`, `cors`, `favicon` |
-| `--depth deep` | the above, `dirfuzz`, `js_analysis`, `wayback`, `websocket`, `graphql`, `openredirect`, `sqli`, `nosqli`, `ssti` |
+| `--depth deep` | the above, `crawl`, `js_analysis`, `sqli`, `nosqli`, `ssti`, `xss`, `openredirect`, `dirfuzz`, `wayback`, `websocket`, `graphql` |
 | `-A` | all modules, adding `dns`, `subdomain`, `portscan` |
 
 | Module | What it does |
@@ -122,10 +138,12 @@ Pick modules with `-m name,name`, or a profile:
 | `tech` | Frameworks, CMS, servers, WAF and CDN |
 | `vulnscan` | Nuclei-compatible HTTP templates |
 | `dirfuzz` | Paths and `FUZZ` parameters, with catch-all and rate-limit filtering |
+| `crawl` | Pages, parameters and forms, by following links (GET only) |
 | `js_analysis` | API endpoints and hardcoded secrets in JavaScript, including lazy chunks |
 | `wayback` | Archived URLs |
 | `cors` | Origin reflection, null origin and credentialed misconfigurations |
-| `openredirect` | Common redirect parameters |
+| `openredirect` | Redirect parameters such as `next`, including `//host` and `/\host` forms |
+| `xss` | Reflected XSS in HTML, attributes, URLs and scripts |
 | `graphql` | GraphQL endpoints and exposed introspection |
 | `websocket` | WebSocket endpoints |
 | `favicon` | Favicon hashes for asset pivoting |
@@ -144,25 +162,22 @@ the API out of its bundle instead:
 falsealarm scan -u https://app.example.com -m httpprobe,js_analysis
 ```
 
-```text
-API endpoints found in JavaScript
-method   url                                              fields
-POST     https://app.example.com/api/auth/login           email, password
-GET      https://app.example.com/api/problems             q, page
-GET      https://app.example.com/api/problems/{param}
+<p align="center">
+  <img src="https://raw.githubusercontent.com/reikageisme/falsealarm/main/assets/api-discovery.svg" alt="API endpoints recovered from a JavaScript bundle with method, URL and fields, and the command to test the login API" width="900">
+</p>
 
-  login API, test it with:
-  falsealarm scan -u https://app.example.com/api/auth/login -m sqli,nosqli -d '{"email": "test", "password": "test"}'
-```
-
-`js_analysis` only downloads JavaScript; it never calls the API it finds. An API
-on another domain is listed with a reminder to check your scope.
+`js_analysis` only downloads JavaScript. When an injection module runs too, GET
+endpoints with parameters are tested; POST, PUT and DELETE calls are only listed.
+An API on another domain is listed with a reminder to check your scope.
 
 ### Test for injection
 
 ```bash
-# URL parameters and any forms on the page
-falsealarm scan -u "https://app.example.com/item?id=1" -m sqli,nosqli,ssti
+# Crawl a site and test every parameter found
+falsealarm scan -u https://app.example.com -m crawl,sqli,nosqli,ssti,xss,openredirect
+
+# One URL: its parameters and the forms on the page
+falsealarm scan -u "https://app.example.com/item?id=1" -m sqli,nosqli,ssti,xss
 
 # JSON API: each field is tested, including login bypass
 falsealarm scan -u https://app.example.com/api/auth/login -m sqli,nosqli \
@@ -173,8 +188,13 @@ falsealarm scan -u "https://app.example.com/search?q=x" -m sqli \
   --sqli-technique error,boolean,time --sqli-delay 8
 ```
 
-`ssti` covers URL parameters and forms, not `-d` bodies. These modules detect;
-to demonstrate impact, continue with `sqlmap` or `tplmap`.
+The crawler reads up to 100 pages (`--crawl-pages`). It never follows links that
+log out or delete, and it lists POST forms without submitting them, except login
+forms, which are tried with invalid accounts and bypass payloads. Naming a URL
+yourself tests every form on that page.
+
+`-d` works with `sqli` and `nosqli`. Stored and DOM-based XSS are not detected.
+These modules detect; to demonstrate impact, continue with `sqlmap` or `tplmap`.
 
 ### Run nuclei templates
 
@@ -208,8 +228,9 @@ falsealarm scan -u https://app.example.com --depth deep \
 ```
 
 `--scope` accepts hosts (including their subdomains), `*.wildcards`, CIDR ranges
-and URL prefixes. It filters your targets and every host the scan discovers. It
-does not stop a single request from following a redirect to another host.
+and URL prefixes. It filters your targets, every host the scan discovers, and
+redirects. `-H` and `-b` values are sent only to the target's own site and to the
+hosts in `--scope`, never to services such as `crt.sh`.
 
 ### Rate and load
 
@@ -327,6 +348,10 @@ async def main():
 
 asyncio.run(main())
 ```
+
+To try changes safely, run the vulnerable test lab from a source checkout with
+`python -m tests.lab.app`
+and scan `http://127.0.0.1:8000`.
 
 A class that inherits `BaseModule` in `falsealarm/modules/` is discovered
 automatically.

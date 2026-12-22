@@ -19,7 +19,7 @@ from typing import Any
 from urllib.parse import parse_qsl, urlencode, urljoin, urlparse, urlunparse
 
 from falsealarm.core.injection.body import get_path as _get
-from falsealarm.core.injection.forms import INTERESTING, _FormParser
+from falsealarm.core.injection.forms import INTERESTING, untested_forms
 from falsealarm.core.sqli.detector import LoginProbe, SQLiDetector, detect_auth_bypass
 from falsealarm.modules.base import BaseModule, ModuleResult
 
@@ -62,14 +62,8 @@ class SQLiModule(BaseModule):
                 stats["vulnerable"] += 1
 
         # 2) Forms on the page -------------------------------------------
-        if "<form" in (baseline.get("body") or "").lower():
-            forms = _FormParser()
-            try:
-                forms.feed(baseline.get("body", ""))
-            except Exception:
-                forms.forms = []
-            for form in forms.forms:
-                await self._test_form(target, form, results, stats, techniques, time_delay)
+        for form in untested_forms(self.engine, self.name, target, baseline.get("body") or ""):
+            await self._test_form(target, form, results, stats, techniques, time_delay)
 
         return self._make_result(target, results, stats)
 

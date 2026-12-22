@@ -1,11 +1,14 @@
+import asyncio
+import re
 from typing import Any
-from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
+from urllib.parse import parse_qsl, urlencode, urljoin, urlparse, urlunparse
 
 from falsealarm.modules.base import BaseModule, ModuleResult
 
 # Canary the target should never legitimately redirect to.
 CANARY_HOST = "falsealarm-oob.example.net"
-CANARY = f"https://{CANARY_HOST}/"
+# The later forms get past checks that only look for "http" or a leading slash.
+PAYLOADS = (f"https://{CANARY_HOST}/", f"//{CANARY_HOST}/", f"/\\{CANARY_HOST}/")
 
 # Common parameter names abused for open redirects.
 REDIRECT_PARAMS = [
@@ -13,6 +16,7 @@ REDIRECT_PARAMS = [
     "returnUrl", "return_url", "dest", "destination", "continue", "r", "u",
     "target", "rurl", "goto", "out", "view", "to", "callback",
 ]
+KNOWN = {name.lower() for name in REDIRECT_PARAMS}
 
 
 class OpenRedirectModule(BaseModule):
@@ -28,47 +32,32 @@ class OpenRedirectModule(BaseModule):
             target = f"http://{target}"
 
         parsed = urlparse(target)
-        existing = dict(parse_qsl(parsed.query))
+        existing = dict(parse_qsl(parsed.query, keep_blank_values=True))
 
-        # Build candidate URLs: if the target already carries params, fuzz those
-        # too; always test the common redirect parameter names on the path.
-        candidate_params = list(dict.fromkeys(list(existing.keys()) + REDIRECT_PARAMS))
+        # With parameters in the URL, test the ones that carry a destination;
+        # on a bare page, try the usual names.
+        likely = [k for k, v in existing.items()
+                  if k.lower() in KNOWN or re.match(r"https?:|/|[\w-]+\.\w{2,}/", v)]
+        candidates = likely if existing else REDIRECT_PARAMS
 
         async def test_param(param: str) -> None:
-            query = dict(existing)
-            query[param] = CANARY
-            test_url = urlunparse(parsed._replace(query=urlencode(query)))
             stats["params_tested"] += 1
-            try:
+            for payload in PAYLOADS:
+                query = urlencode({**existing, param: payload})
+                test_url = urlunparse(parsed._replace(query=query))
                 resp = await self.engine.get(test_url, allow_redirects=False)
-            except Exception as e:
-                self.logger.debug(f"Open-redirect probe failed for {param}: {e}")
+                status = resp.get("status", 0)
+                if resp.get("error") or status not in (301, 302, 303, 307, 308):
+                    return  # this parameter does not drive a redirect
+                location = next((v for k, v in resp.get("headers", {}).items() if k.lower() == "location"), "")
+                # Browsers read a backslash as a slash: /\\host is //host.
+                if urlparse(urljoin(target, location.strip().replace("\\", "/"))).hostname != CANARY_HOST:
+                    continue
+                results.append({"type": "open_redirect", "url": test_url, "parameter": param, "status": status,
+                                "location": location})
+                stats["vulnerable"] += 1
+                self.logger.success(f"Open redirect via '{param}' at {test_url} -> {location}")
                 return
-            if resp.get("error"):
-                return
 
-            status = resp.get("status", 0)
-            location = ""
-            for k, v in resp.get("headers", {}).items():
-                if k.lower() == "location":
-                    location = v
-                    break
-
-            # Vulnerable if a 3xx sends us to the attacker-controlled host.
-            if status in (301, 302, 303, 307, 308) and location:
-                loc_host = urlparse(location).hostname or ""
-                if loc_host == CANARY_HOST or location.startswith(CANARY):
-                    results.append({
-                        "type": "open_redirect",
-                        "url": test_url,
-                        "parameter": param,
-                        "status": status,
-                        "location": location,
-                    })
-                    stats["vulnerable"] += 1
-                    self.logger.success(f"Open redirect via '{param}' at {test_url} -> {location}")
-
-        for param in candidate_params:
-            await test_param(param)
-
+        await asyncio.gather(*(test_param(p) for p in candidates))
         return self._make_result(target, results, stats)

@@ -10,6 +10,7 @@ from urllib.parse import urljoin, urlparse
 from falsealarm.core.similarity import calculate_signature, is_similar
 from falsealarm.core.utils import get_data_path
 from falsealarm.modules.base import BaseModule, ModuleResult
+from falsealarm.modules.crawl import changes_state
 
 
 def is_baseline_match(
@@ -191,6 +192,11 @@ class DirFuzzModule(BaseModule):
             self.logger.error(f"Failed to load wordlist from {wordlist_path}: {e}")
             return results, stats
 
+        # With a session, requesting /logout would end it for the whole scan.
+        authenticated = bool(self.config.header_dict())
+        if authenticated:
+            paths_to_test = [p for p in paths_to_test if not changes_state(f"/{p}")]
+
         # Baseline calibration to reduce false positives. Probe several highly
         # unlikely paths so we learn the target's catch-all behaviour AND every
         # response size it serves for non-existent paths — SPAs commonly echo
@@ -256,7 +262,8 @@ class DirFuzzModule(BaseModule):
 
         go_engine_path = os.path.join(os.path.dirname(__file__), "..", "..", "engine-go", binary_name)
 
-        if os.path.exists(go_engine_path):
+        # The Go engine cannot send the session, so its results would be wrong.
+        if os.path.exists(go_engine_path) and not authenticated:
             self.logger.info("🚀 Engaging Go-based High Speed Fuzzing Engine...")
             target_fuzz = target if has_fuzz else urljoin(target, "FUZZ")
 

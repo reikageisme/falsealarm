@@ -11,7 +11,7 @@ from __future__ import annotations
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urljoin, urlparse, urlunparse
 
-from falsealarm.core.injection.forms import _FormParser
+from falsealarm.core.injection.forms import untested_forms
 from falsealarm.core.injection.ssti import SSTIDetector
 from falsealarm.modules.base import BaseModule, ModuleResult
 
@@ -42,14 +42,8 @@ class SSTIModule(BaseModule):
                 results.append(found)
                 stats["vulnerable"] += 1
 
-        if "<form" in (baseline.get("body") or "").lower():
-            forms = _FormParser()
-            try:
-                forms.feed(baseline.get("body", ""))
-            except Exception:
-                forms.forms = []
-            for form in forms.forms:
-                await self._test_form(target, form, results, stats)
+        for form in untested_forms(self.engine, self.name, target, baseline.get("body") or ""):
+            await self._test_form(target, form, results, stats)
 
         return self._make_result(target, results, stats)
 

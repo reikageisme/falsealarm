@@ -2,6 +2,7 @@
 
 from .base import BaseModule
 from .cors import CORSModule
+from .crawl import CrawlModule
 from .dirfuzz import DirFuzzModule
 from .dns_enum import DNSEnumModule
 from .favicon import FaviconModule
@@ -19,6 +20,7 @@ from .techdetect import TechDetectModule
 from .vulnscan import VulnScanModule
 from .wayback import WaybackModule
 from .websocket import WebSocketModule
+from .xss import XSSModule
 
 __all__ = [
     "BaseModule",
@@ -40,4 +42,6 @@ __all__ = [
     "SQLiModule",
     "SSTIModule",
     "NoSQLiModule",
+    "CrawlModule",
+    "XSSModule",
 ]

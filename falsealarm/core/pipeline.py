@@ -33,7 +33,11 @@ class PipelineManager:
             "httpprobe": [
                 "tech", "ssl", "cors", "dirfuzz", "websocket", "js_analysis",
                 "favicon", "graphql", "openredirect", "sqli", "ssti", "nosqli",
+                "crawl", "xss",
             ],
+            # Discovered URLs with parameters are what the injection checks need.
+            "crawl": ["sqli", "nosqli", "ssti", "xss", "openredirect"],
+            "js_analysis": ["sqli", "nosqli", "ssti", "xss"],
             "tech": ["vulnscan"],
             "portscan": ["httpprobe"],
         }
@@ -44,12 +48,12 @@ class PipelineManager:
             "deep": [
                 "httpprobe", "ssl", "tech", "vulnscan", "cors", "dirfuzz",
                 "websocket", "js_analysis", "wayback", "favicon", "graphql",
-                "openredirect", "sqli", "ssti", "nosqli",
+                "crawl", "openredirect", "sqli", "ssti", "nosqli", "xss",
             ],
             "insane": [
                 "dns", "subdomain", "portscan", "httpprobe", "ssl", "tech",
                 "vulnscan", "cors", "dirfuzz", "websocket", "js_analysis",
-                "wayback", "favicon", "graphql", "openredirect", "sqli", "ssti", "nosqli",
+                "wayback", "favicon", "graphql", "crawl", "openredirect", "sqli", "ssti", "nosqli", "xss",
             ],
         }
 

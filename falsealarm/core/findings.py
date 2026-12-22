@@ -94,6 +94,7 @@ _INJECTION_LABELS = {
     "sqli": ("SQL injection", "SQL injection auth-bypass"),
     "nosqli": ("NoSQL injection", "NoSQL injection auth-bypass"),
     "ssti": ("Server-side template injection", "Server-side template injection"),
+    "xss": ("Reflected XSS", "Reflected XSS"),
 }
 
 
@@ -117,7 +118,7 @@ def finding_from_injection(item: dict[str, Any]) -> Finding:
     dbms = str(item.get("dbms") or item.get("engine") or "")
     evidence = tuple(e for e in (item.get("evidence"), f"payload: {item.get('payload')}") if e)
     return Finding(
-        "critical", title, loc, module, f"{module}-{technique}",
+        "medium" if module == "xss" else "critical", title, loc, module, f"{module}-{technique}",
         evidence=evidence, detail=dbms if dbms not in ("", "unknown") else "",
     )
 
@@ -129,7 +130,7 @@ def collect_findings(results: dict[str, Any]) -> list[Finding]:
     for item in _items(results, "vulnscan"):
         found.append(finding_from_vuln(item))
 
-    for module in ("sqli", "nosqli", "ssti"):
+    for module in ("sqli", "nosqli", "ssti", "xss"):
         for item in _items(results, module):
             found.append(finding_from_injection(item))
 

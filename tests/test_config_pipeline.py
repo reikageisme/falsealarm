@@ -76,10 +76,12 @@ def test_all_selects_every_discovered_module_name():
         "wayback",
         "favicon",
         "graphql",
+        "crawl",
         "openredirect",
         "sqli",
         "ssti",
         "nosqli",
+        "xss",
     ]
 
 

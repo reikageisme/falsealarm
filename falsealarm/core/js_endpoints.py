@@ -18,7 +18,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
-from urllib.parse import urljoin, urlparse
+from urllib.parse import quote, urljoin, urlparse
 
 PARAM = "{param}"  # stands for a value only known at runtime
 
@@ -419,6 +419,24 @@ def collect_api_calls(items: Iterable[dict]) -> list[dict]:
         for call in item.get("api_calls") or []:
             merged.setdefault((call["method"], call["url"]), call)
     return sorted(merged.values(), key=lambda c: (c.get("external", False), not c.get("login"), c["url"], c["method"]))
+
+
+def testable_urls(items: Iterable[dict], limit: int = 50) -> list[str]:
+    """GET endpoints with query parameters, as URLs the injection checks accept.
+
+    Only same-site GET requests qualify: replaying a POST, PUT or DELETE taken
+    from a bundle could change data. Values known only at runtime become "1".
+    """
+    urls = []
+    for call in collect_api_calls(items):
+        if call["method"] != "GET" or call.get("external"):
+            continue
+        url = call["url"].replace(PARAM, "1")
+        if call.get("params"):
+            url += ("&" if "?" in url else "?") + "&".join(f"{quote(name)}=1" for name in call["params"])
+        if urlparse(url).query:
+            urls.append(url)
+    return list(dict.fromkeys(urls))[:limit]
 
 
 def _absolute(path: str, base: str, target: str, bare: bool = False) -> str:

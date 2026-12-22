@@ -9,7 +9,7 @@ Provides both single-request and batch-request interfaces.
 import asyncio
 import ssl
 import time
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 import aiohttp
 import certifi
@@ -17,8 +17,10 @@ import yarl
 
 from falsealarm.core.config import ScanConfig
 from falsealarm.core.fingerprint import RequestFingerprint
+from falsealarm.core.js_endpoints import same_site
 from falsealarm.core.proxy import ProxyManager
 from falsealarm.core.rate_limiter import TokenBucketRateLimiter
+from falsealarm.core.scope import ScopeGuard
 
 
 class EngineStats:
@@ -70,6 +72,7 @@ class AsyncEngine:
         self._started = False
         self.stats = EngineStats()
         self._auth_headers = config.header_dict()
+        self._scope = ScopeGuard(config.scope, config.exclude_scope)
         self._max_body = max(1024, int(getattr(config, "max_body", 2_000_000)))
 
     async def start(self) -> None:
@@ -134,7 +137,45 @@ class AsyncEngine:
 
         self._started = True
 
-    async def request(
+    def _may_authenticate(self, url: str) -> bool:
+        """Credentials go to the target's own site and to hosts put in scope."""
+        target = self.config.target or ""
+        if "://" not in target:
+            target = f"//{target}"
+        return same_site(url, target) or (bool(self._scope.include) and self._scope.allows(url))
+
+    async def request(self, method: str, url: str, **kwargs) -> dict:
+        """Send one request; see :meth:`_request`.
+
+        With a scope or credentials set, redirects are followed here one hop at
+        a time instead of by aiohttp, so none leaves the scope and each hop is
+        authenticated only if its host may see the credentials.
+        """
+        follow = kwargs.get("allow_redirects", True)
+        if not follow or not (self._scope.active or self._auth_headers):
+            return await self._request(method, url, **kwargs)
+        hops = kwargs.pop("max_redirects", 10)
+        kwargs["allow_redirects"] = False
+        current = url
+        result = await self._request(method, current, **kwargs)
+        for _ in range(hops):
+            location = next((v for k, v in result["headers"].items() if k.lower() == "location"), "")
+            if result["status"] not in (301, 302, 303, 307, 308) or not location:
+                break
+            current = urljoin(current, location)
+            if not current.startswith(("http://", "https://")) or not self._scope.allows(current):
+                break
+            if result["status"] == 303 or (result["status"] in (301, 302) and method == "POST"):
+                method = "GET"
+                kwargs.pop("data", None)
+                kwargs.pop("json", None)
+            kwargs.pop("raw_url", None)
+            result = await self._request(method, current, **kwargs)
+            result["redirect_url"] = current
+        result["url"] = url
+        return result
+
+    async def _request(
         self,
         method: str,
         url: str,
@@ -198,7 +239,8 @@ class AsyncEngine:
                     headers = fp_headers
                 # User-supplied auth headers / cookies win over fingerprint and
                 # per-request headers, so every request stays authenticated.
-                if self._auth_headers:
+                # Never hand them to other sites (crt.sh, web.archive.org, ...).
+                if self._auth_headers and self._may_authenticate(url):
                     headers.update(self._auth_headers)
 
                 # Get proxy for aiohttp

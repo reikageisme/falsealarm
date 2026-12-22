@@ -345,6 +345,15 @@ def _view_js(items: list[dict]) -> Table:
     return t
 
 
+def _view_crawl(items: list[dict]) -> Table:
+    t = _table("Crawled pages with parameters or forms", ("method", {"no_wrap": True, "style": "bold cyan"}), ("url", _URL),
+               ("fields", {"overflow": "fold", "ratio": 2}))
+    for i in items:
+        if i.get("params"):
+            t.add_row(i.get("method", "GET"), str(i.get("url", "")), ", ".join(i["params"]) + (" (login)" if i.get("login") else ""))
+    return t
+
+
 def print_api_calls(console: Console, items: list[dict]) -> None:
     """API requests recovered from JavaScript, plus how to test a login one."""
     calls = collect_api_calls(items)
@@ -430,12 +439,13 @@ VIEWS: dict[str, Callable[[list[dict]], Table]] = {
     "portscan": _view_portscan,
     "dns": _view_dns,
     "js_analysis": _view_js,
+    "crawl": _view_crawl,
     "wayback": _view_wayback,
     "ssl": _view_ssl,
     "favicon": _view_favicon,
 }
 # Modules whose output is fully represented in the findings table.
-FINDING_ONLY = {"vulnscan", "openredirect", "sqli", "ssti", "nosqli"}
+FINDING_ONLY = {"vulnscan", "openredirect", "sqli", "ssti", "nosqli", "xss"}
 
 
 def print_module_views(console: Console, results: dict[str, Any]) -> None:
@@ -487,7 +497,7 @@ def findings_table(findings: Iterable[Finding], limit: int = 50) -> Table:
         if f.finding_id:
             title.append(f"\n{f.finding_id}", style="dim")
         evidence = ", ".join(f.evidence[:3])
-        if f.detail:
+        if f.detail and f.detail not in evidence:
             evidence = f"{f.detail} {evidence}".strip()
         t.add_row(severity_badge(f.severity), title, f.location, evidence)
     return t

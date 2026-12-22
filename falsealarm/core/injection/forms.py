@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import re
 from html.parser import HTMLParser
+from urllib.parse import urlencode, urljoin, urlparse, urlunparse
 
 # Parameter names worth injecting even when the app echoes nothing.
 INTERESTING = re.compile(r"id|user|name|email|search|q|query|cat|page|sort|order|file|key|token|num|code", re.I)
@@ -64,3 +65,41 @@ class _FormParser(HTMLParser):
             self._cur = None
 
 
+
+
+def parse_forms(html: str) -> list[_Form]:
+    parser = _FormParser()
+    if "<form" in html.lower():
+        try:
+            parser.feed(html)
+        except Exception:  # broken markup: use the forms read so far
+            pass
+    return parser.forms
+
+
+def form_url(page: str, form: _Form) -> str:
+    """The URL a browser requests when the GET *form* on *page* is submitted."""
+    action = urlparse(urljoin(page, form.action) if form.action else page)
+    fields = {k: v or "1" for k, v in form.fields.items() if form.types.get(k) != "submit"}
+    return urlunparse(action._replace(query=urlencode(fields), fragment=""))
+
+
+def untested_forms(engine, module: str, page: str, html: str) -> list[_Form]:
+    """Forms on *page* this module has not tested yet during the scan.
+
+    A search box repeated on every crawled page is tested once. POST forms on
+    pages found by the crawler are left alone unless they are login forms:
+    submitting an unknown form can create orders, messages or accounts.
+    """
+    state = vars(engine)
+    seen = state.setdefault("tested_forms", set())
+    discovered = page in state.get("discovered_urls", ())
+    fresh = []
+    for form in parse_forms(html):
+        action = urljoin(page, form.action) if form.action else page.split("?")[0]
+        key = (module, form.method, action, tuple(sorted(form.fields)))
+        if key in seen or (discovered and form.method != "get" and not form.is_login):
+            continue
+        seen.add(key)
+        fresh.append(form)
+    return fresh

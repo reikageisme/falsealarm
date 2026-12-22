@@ -4,6 +4,35 @@ All notable changes to FalseAlarm are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.7.0] - 2026-12-22
+
+### Security
+- **Session headers and cookies (`-H`, `-b`) were sent to third parties** since
+  1.3.0: `crt.sh` and `web.archive.org`, which `subdomain` and `wayback` query.
+  They now go only to the target's own site and to hosts named in `--scope`.
+  If you ran `-A`, `--depth deep`, `-m subdomain` or `-m wayback` with `-H` or
+  `-b`, revoke those sessions and tokens.
+- Requests no longer follow redirects out of `--scope`.
+
+### Added
+- **`crawl` module.** Follows the site's links (GET only) and hands every page
+  with parameters, GET form and login page to the injection checks. Before,
+  scanning a home page left them nothing to test. Links that change state
+  (log out, delete, ...) are skipped and unknown POST forms are only listed.
+  `--crawl-pages` sets the limit (default 100).
+- **`xss` module.** Reflected XSS in HTML, attributes, URLs and scripts, reported
+  only when the parsed page proves that the input changed its structure.
+- GET endpoints with parameters found in JavaScript are tested automatically.
+- `openredirect` recognises protocol-relative and backslash redirects.
+- `tests/lab`: a small vulnerable site with safe twins, scanned end to end in CI.
+
+### Changed
+- `crawl` and `xss` are part of `--depth deep` and `-A`.
+- `openredirect` tests the parameters a URL already has, and the usual parameter
+  names only on pages without any.
+- With a session set, `dirfuzz` does not request log-out paths and uses the
+  Python engine, because the Go engine cannot send the session.
+
 ## [1.6.0] - 2026-12-22
 
 ### Added

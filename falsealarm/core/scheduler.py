@@ -276,6 +276,10 @@ class ScanScheduler:
 
                         # Extract new targets for downstream
                         new_targets = self._extract_downstream_targets(current_module, result.data)
+                        if current_module in {"crawl", "js_analysis"}:
+                            vars(self.engine).setdefault("discovered_urls", set()).update(new_targets)
+                            # The page itself was requested by the user: test it too.
+                            new_targets = [current_target, *new_targets]
                         if not new_targets and current_module not in {"subdomain", "portscan", "httpprobe"}:
                             # Fallback to the same target if module doesn't generate new ones
                             new_targets = [current_target]
@@ -389,6 +393,12 @@ class ScanScheduler:
                 pass  # handled below with scheme de-duplication
         if module_name == "httpprobe":
             targets.extend(dedupe_http_targets(data))
+        elif module_name == "crawl":
+            from falsealarm.modules.crawl import injection_targets
+            targets.extend(injection_targets(data))
+        elif module_name == "js_analysis":
+            from falsealarm.core.js_endpoints import testable_urls
+            targets.extend(testable_urls(data))
         deduped = list(dict.fromkeys(canonical_url(target) for target in targets if target))
         # Keep auto-discovered targets inside the authorised scope.
         scope = getattr(self, "_scope", None)
