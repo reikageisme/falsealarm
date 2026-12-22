@@ -5,6 +5,7 @@ from urllib.parse import urljoin, urlparse
 
 from bs4 import BeautifulSoup
 
+from falsealarm.core import js_endpoints
 from falsealarm.core.utils import canonical_url
 from falsealarm.modules.base import BaseModule, ModuleResult
 
@@ -36,13 +37,11 @@ class JSAnalysisModule(BaseModule):
         "Heroku API Key": r'(?i)heroku[a-z0-9_ .\-,]{0,25}[\'"][0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}[\'"]',
         "npm Token": r'npm_[0-9a-zA-Z]{36}',
         "JWT Token": r'eyJ[a-zA-Z0-9]{10,}\.eyJ[a-zA-Z0-9]{10,}\.[a-zA-Z0-9_\-]+',
-        "Generic API Key Assignment": r'(?i)(?:api[_-]?key|secret|token|passwd|password)["\'\s:=]{1,4}[0-9a-zA-Z\-_]{16,45}["\']',
+        "Generic API Key Assignment": r'(?i)(?:api[_-]?key|secret|token|passwd|password)["\'`\s:=]{1,4}[0-9a-zA-Z\-_]{16,45}["\'`]',
     }
 
-    # Regex for endpoints
-    ENDPOINT_PATTERN = re.compile(
-        r'["\'](https?://[^"\'\\\s]+|/[A-Za-z0-9._~-][A-Za-z0-9._~/?#=&%+:-]*)["\']'
-    )
+    # Lazily loaded chunks are followed, within reason.
+    MAX_JS_FILES = 60
 
     async def run(self, target: str) -> ModuleResult:
         self._start_timer()
@@ -59,63 +58,52 @@ class JSAnalysisModule(BaseModule):
                 return self._make_result(target, results, stats)
 
             html_body = response.get("body", "")
-            js_urls = self._extract_js_urls(html_body, target)
+            files: dict[str, str] = {}
+            inline = self._extract_inline_scripts(html_body)
+            if inline:
+                files[target] = inline
+            queue = self._extract_js_urls(html_body, target)
 
-            if not js_urls:
-                self.logger.debug("No external JS files found on the target.")
+            if not queue and not files:
+                self.logger.debug("No JavaScript found on the target.")
                 return self._make_result(target, results, stats)
 
-            self.logger.info(f"Found {len(js_urls)} JS files. Analyzing...")
+            # 2. Download the scripts, then the chunks they load lazily. In a
+            # single-page app most of the API client code lives in those chunks.
+            seen = set(queue)
+            while queue:
+                self.logger.info(f"Found {len(queue)} JS files. Analyzing...")
+                bodies = await asyncio.gather(*(self._fetch_js(url) for url in queue))
+                batch = {url: code for url, code in zip(queue, bodies) if code}
+                files.update(batch)
+                queue = []
+                for js_url, code in batch.items():
+                    for chunk in js_endpoints.chunk_urls(js_url, code):
+                        if chunk not in seen and len(seen) < self.MAX_JS_FILES and self._same_origin(chunk, target):
+                            seen.add(chunk)
+                            queue.append(chunk)
+            stats["js_files_analyzed"] = len(files)
 
-            # 2. Download and analyze JS files concurrently
-            async def analyze_js(js_url: str):
-                try:
-                    res = await self.engine.get(js_url)
-                    if res.get("error") or res.get("status") != 200:
-                        return None
-
-                    js_code = res.get("body", "")
-                    stats["js_files_analyzed"] += 1
-
-                    found_secrets = []
-                    found_endpoints = set()
-
-                    # Extract Secrets via Regex
-                    for secret_name, pattern in self.SECRET_PATTERNS.items():
-                        matches = re.findall(pattern, js_code)
-                        if matches:
-                            # Remove duplicates
-                            unique_matches = list(set(matches))
-                            for match in unique_matches:
-                                found_secrets.append({"type": secret_name, "value": match})
-                                stats["secrets_found"] += 1
-
-                    # Extract Endpoints via Regex
-                    endpoints = self.ENDPOINT_PATTERN.findall(js_code)
-                    if endpoints:
-                        for ep in endpoints:
-                            normalized = self._normalize_endpoint(ep, target)
-                            if normalized:
-                                found_endpoints.add(normalized)
-
-                    if found_secrets or found_endpoints:
-                        return {
-                            "type": "js_analysis",
-                            "source": js_url,
-                            "secrets": found_secrets,
-                            "endpoints": list(found_endpoints)
-                        }
-
-                except Exception as e:
-                    self.logger.debug(f"Failed to analyze {js_url}: {e}")
-                return None
-
-            tasks = [analyze_js(url) for url in js_urls]
-            analysis_results = await asyncio.gather(*tasks)
-
-            for r in analysis_results:
-                if r:
-                    results.append(r)
+            # 3. Analyse all files together; CPU-bound, so off the event loop.
+            calls, paths = await asyncio.to_thread(js_endpoints.extract, list(files.items()), target)
+            for source, code in files.items():
+                secrets = [
+                    {"type": name, "value": value}
+                    for name, pattern in self.SECRET_PATTERNS.items()
+                    for value in dict.fromkeys(re.findall(pattern, code))
+                ]
+                stats["secrets_found"] += len(secrets)
+                endpoints = {canonical_url(c.url) for c in calls[source] if not c.external}
+                endpoints |= {canonical_url(u) for u in paths[source]}
+                if secrets or endpoints or calls[source]:
+                    results.append({
+                        "type": "js_analysis",
+                        "source": source,
+                        "secrets": secrets,
+                        "endpoints": sorted(endpoints),
+                        "api_calls": [c.to_dict() for c in calls[source]],
+                    })
+            stats["api_calls"] = len({(c.method, c.url) for found in calls.values() for c in found})
 
             stats["endpoints_extracted"] = len({
                 endpoint
@@ -128,14 +116,31 @@ class JSAnalysisModule(BaseModule):
 
         return self._make_result(target, results, stats)
 
+    async def _fetch_js(self, url: str) -> str:
+        try:
+            res = await self.engine.get(url)
+        except Exception as e:
+            self.logger.debug(f"Failed to fetch {url}: {e}")
+            return ""
+        body = res.get("body") or ""
+        # A single-page app answers unknown paths with its HTML shell.
+        if res.get("error") or res.get("status") != 200 or body.lstrip()[:1] == "<":
+            return ""
+        return body
+
+    @staticmethod
+    def _extract_inline_scripts(html: str) -> str:
+        soup = BeautifulSoup(html, "html.parser")
+        return "\n;".join(tag.get_text() for tag in soup.find_all("script", src=False) if tag.get_text().strip())
+
     def _extract_js_urls(self, html: str, base_url: str) -> list[str]:
         """Extract all external JavaScript URLs from HTML."""
         try:
             soup = BeautifulSoup(html, 'html.parser')
             script_tags = soup.find_all('script', src=True)
             urls = []
-            for tag in script_tags:
-                src = tag['src']
+            preloads = soup.find_all('link', rel='modulepreload', href=True)
+            for src in [str(t['src']) for t in script_tags] + [str(t['href']) for t in preloads]:
                 full_url = urljoin(base_url, src)
                 if self.config.include_third_party_js or self._same_origin(full_url, base_url):
                     urls.append(canonical_url(full_url))
@@ -149,11 +154,3 @@ class JSAnalysisModule(BaseModule):
         candidate_host = (urlparse(candidate).hostname or "").lower()
         target_host = (urlparse(target).hostname or "").lower()
         return bool(candidate_host and candidate_host == target_host)
-
-    @classmethod
-    def _normalize_endpoint(cls, endpoint: str, target: str) -> str | None:
-        if endpoint.startswith(("http://", "https://")):
-            return canonical_url(endpoint) if cls._same_origin(endpoint, target) else None
-        if endpoint.startswith("/") and not endpoint.startswith("//"):
-            return canonical_url(urljoin(target, endpoint))
-        return None

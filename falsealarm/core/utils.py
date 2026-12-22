@@ -1,5 +1,5 @@
 import re
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse, urlsplit, urlunsplit
@@ -106,11 +106,11 @@ import secrets
 
 def get_timestamp() -> str:
     """Get current timestamp in ISO format."""
-    return datetime.now(UTC).isoformat().replace("+00:00", "Z")
+    return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
 def generate_scan_id() -> str:
     """Generate a unique scan ID."""
-    return f"fa_{datetime.now(UTC).strftime('%Y%m%d_%H%M%S')}_{secrets.token_hex(3)}"
+    return f"fa_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}_{secrets.token_hex(3)}"
 
 def get_data_path(filename: str) -> Path:
     """Get the path to a data file."""

@@ -1,10 +1,5 @@
-FROM python:3.11-slim AS builder
-
-# Install Go compiler and build dependencies
-RUN apt-get update && apt-get install -y \
-    golang \
-    git \
-    && rm -rf /var/lib/apt/lists/*
+# engine-go/go.mod needs a newer Go than Debian packages.
+FROM golang:1.26 AS builder
 
 WORKDIR /app
 
@@ -13,7 +8,7 @@ COPY engine-go/ ./engine-go/
 
 # Build the Go engine
 WORKDIR /app/engine-go
-RUN go build -o dirfuzz-engine dirfuzz.go
+RUN CGO_ENABLED=0 go build -o dirfuzz-engine dirfuzz.go
 
 # Final stage
 FROM python:3.11-slim

@@ -1,6 +1,7 @@
 """Tests for the unified findings model, terminal UI and HTML report."""
 
 from rich.console import Console
+from rich.text import Text
 from typer.testing import CliRunner
 
 from falsealarm.core.engine import EngineStats
@@ -161,4 +162,4 @@ def test_fail_on_rejects_unknown_severity():
 
     result = CliRunner().invoke(app, ["scan", "-u", "http://127.0.0.1:9", "--fail-on", "severe"])
     assert result.exit_code != 0
-    assert "fail-on" in result.output
+    assert "fail-on" in Text.from_ansi(result.output).plain  # CI forces colour

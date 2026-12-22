@@ -4,3 +4,5 @@ pytest>=8.0
 pytest-asyncio>=0.23
 ruff>=0.4
 mypy>=1.10
+# Exercised by the interactsh client tests (falsealarm[oast]).
+cryptography>=42.0

@@ -59,18 +59,6 @@ def test_js_analysis_defaults_to_same_origin_assets():
     ]
 
 
-def test_js_endpoint_normalization_rejects_third_party_and_noise():
-    assert JSAnalysisModule._normalize_endpoint(
-        "/api/users?id=1", "https://example.com"
-    ) == "https://example.com/api/users?id=1"
-    assert JSAnalysisModule._normalize_endpoint(
-        "https://tracker.example.net/event", "https://example.com"
-    ) is None
-    assert JSAnalysisModule._normalize_endpoint(
-        '//cdn.example.net/app.js', "https://example.com"
-    ) is None
-
-
 def test_dirfuzz_filters_rate_limit_and_server_errors():
     from falsealarm.modules.dirfuzz import DirFuzzModule
 

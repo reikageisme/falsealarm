@@ -80,3 +80,9 @@ discuss the approach.
 5. Ensure the test suite passes.
 
 Thank you for contributing!
+
+## Releasing (maintainers)
+
+Set the new version in `pyproject.toml` and `falsealarm/__init__.py`, add its
+`CHANGELOG.md` section, and merge to `main`. The `Release` workflow tests it and
+publishes to PyPI, GHCR and GitHub Releases; do not push tags by hand.

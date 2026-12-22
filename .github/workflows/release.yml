@@ -1,99 +1,171 @@
 name: Release
 
-# Publish artifacts when a version tag is pushed, e.g. `git tag v1.0.0 && git push --tags`.
+# Fully automatic: bump `version` in pyproject.toml (and falsealarm/__init__.py),
+# add the matching CHANGELOG section and push to main. If that version is not on
+# PyPI yet, it is tested, published to PyPI and GHCR, and a GitHub Release (with
+# its v* tag and the Go engine binaries) is created. Any other push is a no-op.
+#
+# One-time setup on PyPI (no token needed), at
+# https://pypi.org/manage/project/falsealarm/settings/publishing/ :
+#   Owner: reikageisme   Repository: falsealarm
+#   Workflow: release.yml   Environment: pypi
 on:
   push:
-    tags:
-      - "v*"
+    branches: [main]
+  workflow_dispatch: # re-run a release that failed half-way
 
 permissions:
-  contents: write   # create GitHub Releases / upload assets
-  packages: write   # push Docker image to GHCR
-  id-token: write   # PyPI Trusted Publishing (OIDC)
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 jobs:
-  go-binaries:
-    name: Go engine (${{ matrix.goos }}/${{ matrix.goarch }})
+  plan:
+    name: Is there a new version?
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { goos: linux,   goarch: amd64, ext: "" }
-          - { goos: linux,   goarch: arm64, ext: "" }
-          - { goos: darwin,  goarch: amd64, ext: "" }
-          - { goos: darwin,  goarch: arm64, ext: "" }
-          - { goos: windows, goarch: amd64, ext: ".exe" }
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      release: ${{ steps.check.outputs.release }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Compare with PyPI
+        id: check
+        env:
+          FORCE: ${{ github.event_name == 'workflow_dispatch' }}
+        run: python .github/scripts/release.py plan >> "$GITHUB_OUTPUT"
+
+  test:
+    needs: plan
+    if: needs.plan.outputs.release == 'true'
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    name: Build sdist, wheel & Go engines
+    needs: [plan, test]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - uses: actions/setup-go@v7
         with:
           go-version-file: engine-go/go.mod
           cache-dependency-path: engine-go/go.sum
 
-      - name: Build dirfuzz engine
+      - name: Build and check the Python package
+        run: |
+          python -m pip install --upgrade build twine
+          python -m build
+          python -m twine check --strict dist/*
+
+      - name: Smoke-test the wheel
+        run: |
+          python -m venv /tmp/smoke
+          /tmp/smoke/bin/pip install dist/*.whl
+          /tmp/smoke/bin/falsealarm --version | grep -F "${{ needs.plan.outputs.version }}"
+
+      - name: Cross-compile the Go engine
         working-directory: engine-go
         env:
-          GOOS: ${{ matrix.goos }}
-          GOARCH: ${{ matrix.goarch }}
           CGO_ENABLED: "0"
-        run: go build -trimpath -ldflags "-s -w" -o "dirfuzz-engine-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }}" dirfuzz.go
+        run: |
+          mkdir -p ../engines
+          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64; do
+            os=${target%/*} arch=${target#*/} ext=
+            if [ "$os" = windows ]; then ext=.exe; fi
+            GOOS=$os GOARCH=$arch go build -trimpath -ldflags "-s -w" \
+              -o "../engines/dirfuzz-engine-$os-$arch$ext" dirfuzz.go
+          done
 
-      - name: Upload binary to the GitHub Release
-        uses: softprops/action-gh-release@v2
+      - name: Extract the release notes
+        run: python .github/scripts/release.py notes > notes.md
+
+      - uses: actions/upload-artifact@v7
         with:
-          body_path: docs/releases/${{ github.ref_name }}.md
-          files: engine-go/dirfuzz-engine-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }}
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-files
+          path: |
+            engines/
+            notes.md
+          if-no-files-found: error
 
   pypi:
-    name: Build & publish to PyPI
+    name: Publish to PyPI
+    needs: build
     runs-on: ubuntu-latest
-    environment: pypi
+    environment:
+      name: pypi
+      url: https://pypi.org/project/falsealarm/
+    permissions:
+      id-token: write # Trusted Publishing
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
+      - uses: actions/download-artifact@v8
         with:
-          python-version: "3.13"
+          name: dist
+          path: dist/
 
-      - name: Build sdist and wheel
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          skip-existing: true
+
+  github-release:
+    name: Create the GitHub Release
+    needs: [plan, pypi]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: v${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-files
+
+      - name: Create or complete the release
         run: |
-          python -m pip install --upgrade build
-          python -m build
-
-      - name: Publish to PyPI (Trusted Publishing)
-        uses: pypa/gh-action-pypi-publish@release/v1
-        # Configure a Trusted Publisher for this repo on PyPI first:
-        # https://docs.pypi.org/trusted-publishers/
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" engines/* --clobber
+          else
+            gh release create "$TAG" engines/* --target "$GITHUB_SHA" --title "FalseAlarm $TAG" --notes-file notes.md
+          fi
 
   docker:
-    name: Build & push Docker image to GHCR
+    name: Push the Docker image to GHCR
+    needs: [plan, pypi]
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - name: Log in to GHCR
-        uses: docker/login-action@v3
+      - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+          password: ${{ github.token }}
 
-      - name: Extract metadata (tags, labels)
-        id: meta
-        uses: docker/metadata-action@v5
-        with:
-          images: ghcr.io/${{ github.repository }}
-          tags: |
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=raw,value=latest
-
-      - name: Build and push
-        uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@v7
         with:
           context: .
           push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
+          tags: |
+            ghcr.io/${{ github.repository }}:${{ needs.plan.outputs.version }}
+            ghcr.io/${{ github.repository }}:latest

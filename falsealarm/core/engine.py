@@ -228,7 +228,15 @@ class AsyncEngine:
                     # memory; most detection only needs the first couple of MB.
                     body = ""
                     try:
-                        raw = await response.content.read(self._max_body + 1)
+                        # read(n) returns whatever has arrived so far, not n
+                        # bytes, so keep reading until EOF or the cap.
+                        buf = bytearray()
+                        while len(buf) <= self._max_body:
+                            chunk = await response.content.read(self._max_body + 1 - len(buf))
+                            if not chunk:
+                                break
+                            buf += chunk
+                        raw = bytes(buf)
                         if len(raw) > self._max_body:
                             self.stats.truncated += 1
                             raw = raw[: self._max_body]

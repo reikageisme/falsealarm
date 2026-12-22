@@ -195,7 +195,7 @@ FalseAlarm's architecture is strictly modular with dynamic plugin discovery. Eac
 | `httpprobe` | Liveness Probing + Similarity Hashing for false positive reduction | Active | Production |
 | `tech` | Fingerprinting (CMS, Frameworks, WAF, CDN) via Headers & DOM | Active | Production |
 | `dirfuzz` | Polyglot (Go + Python) High-Speed Path/Directory Fuzzing (NDJSON Streaming) | Aggressive | Production |
-| `js_analysis` | JavaScript scanning for hidden API endpoints & hardcoded secrets (same-origin by default) | Active | Production |
+| `js_analysis` | API discovery in JS bundles (method, URL, body fields, `baseURL`, lazy chunks) & hardcoded secrets (same-origin by default) | Active | Production |
 | `cors` | Strict CORS Misconfiguration Analysis & Exploit Verification | Active | Production |
 | `portscan` | Async TCP/UDP Port Scanner (Nmap alternative for L7 chains) | Aggressive | Production |
 | `websocket` | WebSocket (WS/WSS) Discovery & Message Fuzzing | Active | Production |
@@ -217,7 +217,7 @@ FalseAlarm's architecture is strictly modular with dynamic plugin discovery. Eac
 ### Option 1 — From PyPI (recommended)
 
 ```bash
-pip install falsealarm==1.4.0
+pip install --upgrade falsealarm
 falsealarm scan -u example.com -q
 ```
 

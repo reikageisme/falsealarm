@@ -4,6 +4,31 @@ All notable changes to FalseAlarm are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.0] - 2026-12-22
+
+### Added
+- **API discovery from JavaScript bundles.** `js_analysis` now reads the request
+  calls (axios-style clients, `fetch`, XHR, `$.ajax`, WebSocket) in minified
+  Vite, webpack and esbuild output and reports method, URL, query parameters
+  and JSON body fields. It resolves `baseURL`, follows lazily loaded chunks, and
+  flags APIs on another domain. The API itself is never called.
+- The terminal summary, HTML and Markdown reports list these endpoints. For a
+  login API on the target's site the terminal prints the ready-made
+  `-m sqli,nosqli -d '{...}'` command.
+- **Automatic releases.** A push to `main` with a version that is not on PyPI is
+  tested and published to PyPI, GHCR and GitHub Releases, including the prebuilt
+  Go engines that `falsealarm build-engine` downloads.
+
+### Fixed
+- **Large responses were cut off at random** (since 1.3.0). The engine kept only
+  the bytes that had arrived at the first read, often 32-96 KB, so every module
+  could miss content and page sizes changed between requests. Bodies are now
+  read completely, up to `max_body`.
+- JavaScript whose strings are all in backticks (current Vite) yielded no
+  endpoints at all.
+- FalseAlarm did not start on Python 3.10, which it claims to support.
+- The Docker image is built with the Go version the engine requires.
+
 ## [1.5.2] - 2026-11-25
 
 ### Fixed
