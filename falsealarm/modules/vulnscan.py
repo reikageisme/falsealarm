@@ -8,13 +8,16 @@ limiting, proxies, User-Agent rotation and adaptive backoff all apply.
 
 import asyncio
 import os
+from pathlib import Path
 from typing import Any
 
 from falsealarm.core.findings import finding_from_vuln
+from falsealarm.core.paths import nuclei_templates_dir
 from falsealarm.core.templates import TemplateExecutor, TemplateFilter, load_templates
 from falsealarm.core.templates.matchers import build_response_context, extract_all, match_all
 from falsealarm.core.utils import get_data_path
 from falsealarm.modules.base import BaseModule, ModuleResult
+from falsealarm.modules.techdetect import TechDetectModule
 
 
 def evaluate_matchers(
@@ -45,23 +48,36 @@ def run_extractors(extractors: list[dict], body: str, headers: dict | None = Non
 _TEMPLATE_CACHE: dict[tuple, Any] = {}
 
 
+# With ``-T auto``: checks that apply to any site, whatever it runs on.
+GENERIC_TAGS = {"exposure", "misconfig"}
+_HINTED = False
+
+
+def community_templates() -> Path:
+    return nuclei_templates_dir() / "http"
+
+
 def resolve_template_paths(config) -> list[str]:
     paths = [p for p in (getattr(config, "templates", None) or []) if p]
     if not paths:
         return [str(get_data_path("templates"))]
     resolved = []
     for p in paths:
-        if p in ("bundled", "builtin", "default"):
+        if p == "auto":
+            resolved.append(str(get_data_path("templates")))
+            if community_templates().is_dir():
+                resolved.append(str(community_templates()))
+        elif p in ("bundled", "builtin", "default"):
             resolved.append(str(get_data_path("templates")))
         else:
             resolved.append(os.path.expanduser(p))
     return resolved
 
 
-def load_for_config(config):
+def load_for_config(config, auto_tags: set[str] | None = None):
     paths = resolve_template_paths(config)
     tfilter = TemplateFilter.build(
-        tags=getattr(config, "template_tags", None),
+        tags=getattr(config, "template_tags", None) or auto_tags,
         exclude_tags=getattr(config, "exclude_tags", None),
         severities=getattr(config, "severity", None),
         ids=getattr(config, "template_ids", None),
@@ -90,7 +106,7 @@ class VulnScanModule(BaseModule):
         # Parsing thousands of YAML files is CPU-bound: keep the event loop
         # (and the live dashboard) responsive by doing it in a worker thread.
         self.logger.task("templates loading", 0)
-        report = await asyncio.to_thread(load_for_config, self.config)
+        report = await asyncio.to_thread(load_for_config, self.config, await self._auto_tags(target))
         stats["templates_loaded"] = report.loaded
         stats["templates_unsupported"] = sum(report.unsupported.values())
         stats["templates_invalid"] = len(report.invalid)
@@ -120,6 +136,7 @@ class VulnScanModule(BaseModule):
             # Stream findings as soon as each template finishes.
             for item in found:
                 results.append(item)
+                self.logger.record(self.name, item)
                 self.logger.finding(finding_from_vuln(item))
             self.logger.advance()
 
@@ -140,6 +157,24 @@ class VulnScanModule(BaseModule):
         stats["cache_hits"] = executor.cache_hits
         stats["request_errors"] = executor.errors
         return self._make_result(target, results, stats)
+
+    async def _auto_tags(self, target: str) -> set[str] | None:
+        """For ``-T auto``: the template tags that fit *target*."""
+        global _HINTED
+        chosen = self.config.templates or []
+        if not _HINTED and not (community_templates().is_dir() if "auto" in chosen else chosen):
+            _HINTED = True
+            self.logger.warning(
+                "Only the few built-in templates are used. For thousands more: "
+                "falsealarm templates update, then scan with -T auto"
+            )
+        if "auto" not in chosen or self.config.template_tags or self.config.template_ids:
+            return None
+        found = TechDetectModule(self.engine, self.db, self.config, self.logger).template_tags(
+            await self.engine.get(target)
+        )
+        self.logger.info(f"Templates chosen by tag: {', '.join(sorted(GENERIC_TAGS | found))}")
+        return GENERIC_TAGS | found
 
     async def _maybe_start_oast(self, report):
         """Register an interactsh session if OAST is enabled and templates need it."""

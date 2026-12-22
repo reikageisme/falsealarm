@@ -118,9 +118,14 @@ class FalseAlarmLogger:
             from falsealarm.core.findings import finding_from_injection
 
             item = result.to_dict() if hasattr(result, "to_dict") else dict(result)
+            self.record(str(item.get("type") or ""), item)
             self.finding(finding_from_injection(item))
         except Exception:
             pass
+
+    def record(self, module: str, item: dict) -> None:
+        """Remember a confirmed result, in case its module is stopped before returning."""
+        vars(self).setdefault("recorded", {}).setdefault(module, []).append(item)
 
     def finding(self, finding) -> None:
         """Print a confirmed finding as one coloured, copy-friendly line."""

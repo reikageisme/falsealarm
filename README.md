@@ -5,7 +5,7 @@
   <p><strong>Web reconnaissance and vulnerability detection for authorized pentests and bug bounty work.</strong></p>
 
   <p>
-    <a href="https://pypi.org/project/falsealarm/"><img src="https://img.shields.io/pypi/v/falsealarm?style=for-the-badge&logo=pypi&logoColor=white&color=2563eb" alt="PyPI version"></a>
+    <a href="https://pypi.org/project/falsealarm/"><img src="https://img.shields.io/badge/pypi-v1.7.0-2563eb?style=for-the-badge&logo=pypi&logoColor=white" alt="PyPI version"></a>
     <a href="https://pypi.org/project/falsealarm/"><img src="https://img.shields.io/pypi/dm/falsealarm?style=for-the-badge&color=8b5cf6&label=downloads" alt="PyPI downloads"></a>
     <a href="https://github.com/reikageisme/falsealarm/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/reikageisme/falsealarm/ci.yml?branch=main&style=for-the-badge&label=tests" alt="CI status"></a>
     <a href="#license"><img src="https://img.shields.io/badge/license-MIT-16a34a.svg?style=for-the-badge" alt="License"></a>
@@ -54,6 +54,11 @@ your report with noise.
 - **Security fix.** Since v1.3.0, `-H` and `-b` values were also sent to `crt.sh`
   and `web.archive.org`. **If you ran `-A`, `--depth deep`, `subdomain` or
   `wayback` with them, revoke those sessions and tokens.**
+- **`-T auto`** detects the technology first and runs only the templates that fit,
+  for example about 2,000 instead of 9,500 on a site with no known platform.
+- **Ctrl+C keeps your results.** The scan stops, prints and saves what it found,
+  and `--resume` continues from there.
+- **SARIF lists problems only**, and favicon hashes now match Shodan's.
 - Redirects no longer leave `--scope`.
 
 Everything else is in the [changelog](https://github.com/reikageisme/falsealarm/blob/main/CHANGELOG.md).
@@ -63,8 +68,7 @@ Everything else is in the [changelog](https://github.com/reikageisme/falsealarm/
 ```bash
 pipx install falsealarm
 falsealarm templates update      # once: download the nuclei templates
-falsealarm scan -u https://target.example --depth deep --html report.html \
-  -T ~/.falsealarm/nuclei-templates/http --tags cve,exposure
+falsealarm scan -u https://target.example --depth deep -T auto --html report.html
 ```
 
 <p align="center">
@@ -72,7 +76,8 @@ falsealarm scan -u https://target.example --depth deep --html report.html \
 </p>
 <p align="center"><em>The bundled test lab, scanned from its home page.</em></p>
 
-Without `-T`, only a few bundled templates run, so do download the community set.
+`-T auto` runs the community templates that fit the target. Without `-T`, only a
+few bundled ones run. Press Ctrl+C at any time: the report is still written.
 
 ## Installation
 
@@ -199,12 +204,19 @@ These modules detect; to demonstrate impact, continue with `sqlmap` or `tplmap`.
 ### Run nuclei templates
 
 ```bash
+# templates for the detected technology, plus exposures and misconfigurations
+falsealarm scan -u https://target.example -m vulnscan -T auto
+
+# or choose them yourself
 falsealarm scan -u https://target.example -m vulnscan \
   -T ~/.falsealarm/nuclei-templates/http --tags cve -s high,critical
 
 # which templates can run, and why the rest are skipped
 falsealarm templates validate ~/.falsealarm/nuclei-templates/http
 ```
+
+`-T auto` is fast, but it can miss a CVE in software the site does not reveal. For
+full coverage, pass the whole folder.
 
 About 77% of the community HTTP templates run, 81% with `--oast`. Templates that
 need `flow:`, a browser or another protocol are skipped and counted rather than
@@ -258,6 +270,11 @@ falsealarm list-scans
 falsealarm scan --resume <scan-id>
 ```
 
+Ctrl+C stops a scan and still writes the reports; press it twice to quit at once.
+`--resume` repeats only the steps that had not finished. Saved scans, including
+the headers and cookies you passed, stay in `~/.falsealarm/falsealarm.db`,
+readable only by you.
+
 More recipes are in the [usage guide](https://github.com/reikageisme/falsealarm/blob/main/docs/USAGE.md); `falsealarm scan --help`
 lists every option.
 
@@ -267,7 +284,7 @@ lists every option.
 |---|---|
 | `--html report.html` | One self-contained file: filterable findings, assets and API endpoints |
 | `--report report.md` | Markdown handoff with a manual testing queue |
-| `-o out.json -f json` | Raw data; also `jsonl`, `csv`, `txt`, `sarif` |
+| `-o out.json -f json` | Raw data; also `jsonl`, `csv`, `txt`, and `sarif` (findings only) |
 | `--fail-on high` | Exit code `2` if a finding is at least this severe |
 
 <p align="center">
@@ -279,8 +296,7 @@ lists every option.
 - run: pipx install falsealarm && falsealarm templates update
 - run: |
     falsealarm scan -u "$STAGING_URL" -m httpprobe,vulnscan \
-      -T ~/.falsealarm/nuclei-templates/http --tags exposure,misconfig \
-      -o falsealarm.sarif -f sarif --fail-on high
+      -T auto -o falsealarm.sarif -f sarif --fail-on high
 ```
 
 A clean scan does not prove an application is secure. Authorization, business

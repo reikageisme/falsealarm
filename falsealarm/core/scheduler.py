@@ -8,6 +8,7 @@ via the SQLite database.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import time
@@ -86,9 +87,6 @@ class ScanScheduler:
         logger: Logger for output.
     """
 
-    # Quick scan modules (fast, no heavy I/O)
-    QUICK_MODULES = {"dns", "headers", "ssl"}
-
     # Non-default web ports worth feeding downstream. The default ports
     # (80/443) are intentionally excluded: the supplied root is already an
     # httpprobe entry point, so re-adding them would only duplicate work.
@@ -109,6 +107,9 @@ class ScanScheduler:
         self._modules: dict[str, type] = {}
         self._scan_id: str | None = None
         self.duration = 0.0
+        self.interrupted = False
+        self._finished: dict[str, dict] = {}  # steps a resumed scan does not repeat
+        self._running: asyncio.Task | None = None
         from falsealarm.core.scope import ScopeGuard
 
         self._scope = ScopeGuard(getattr(config, "scope", None), getattr(config, "exclude_scope", None))
@@ -143,6 +144,19 @@ class ScanScheduler:
         """Public accessor for the current scan's ID."""
         return self._scan_id
 
+    def stop(self) -> None:
+        """End the scan early; :meth:`run` still returns what was found so far."""
+        self.interrupted = True
+        if self._running is not None:
+            self._running.cancel()
+
+    def _keep_partial(self, module: str, results: dict) -> None:
+        """Add findings a stopped or failed module had already confirmed."""
+        found = getattr(self.logger, "recorded", {}).get(module)
+        if found:
+            data = results.setdefault(module, {"module": module, "data": []}).setdefault("data", [])
+            data.extend(item for item in found if item not in data)
+
     def register_module(self, module_class) -> None:
         """Manually register a module class (mostly for testing).
 
@@ -155,32 +169,6 @@ class ScanScheduler:
         """Return list of registered module names."""
         return list(self._modules.keys())
 
-    def _resolve_modules(self) -> list[str]:
-        """Determine which modules to run based on config.
-
-        Returns:
-            List of module names to execute.
-        """
-        if "all" in self.config.modules:
-            return list(self._modules.keys())
-        elif "quick" in self.config.modules:
-            return [m for m in self._modules if m in self.QUICK_MODULES]
-        elif self.config.modules:
-            # Filter to only registered modules
-            valid = []
-            for mod_name in self.config.modules:
-                if mod_name in self._modules:
-                    valid.append(mod_name)
-                else:
-                    self.logger.warning(
-                        f"Unknown module '{mod_name}'. "
-                        f"Available: {', '.join(self._modules.keys())}"
-                    )
-            return valid
-        else:
-            # Default: run all modules
-            return list(self._modules.keys())
-
     async def run(self) -> dict:
         """Run all selected modules based on the DAG pipeline.
 
@@ -190,6 +178,7 @@ class ScanScheduler:
         from falsealarm.core.pipeline import PipelineManager
         from falsealarm.core.utils import canonical_url
         from falsealarm.core.waf_detect import detect_waf
+        from falsealarm.modules.base import ModuleResult
 
         pipeline = PipelineManager(self.config)
         requested_modules = pipeline.get_allowed_modules()
@@ -220,9 +209,8 @@ class ScanScheduler:
 
         # Create scan record
         config_json = json.dumps(self.config.to_dict(), default=str)
-        self._scan_id = await self.db.create_scan(
-            self.config.target, config_json
-        )
+        if self._scan_id is None:
+            self._scan_id = await self.db.create_scan(self.config.target, config_json)
 
         if not self.logger.silent:
             from falsealarm.core.ui import scan_header
@@ -245,10 +233,9 @@ class ScanScheduler:
                 queue.append((ep, self.config.target))
 
         executed_nodes = set() # (module_name, target)
-        interrupted = False
 
         try:
-            while queue:
+            while queue and not self.interrupted:
                 current_module, current_target = queue.pop(0)
 
                 current_target = canonical_url(current_target)
@@ -263,8 +250,15 @@ class ScanScheduler:
                     original_target = self.config.target
                     self.config.target = current_target
                     try:
-                        result = await self.run_module(current_module)
+                        saved = self._finished.get(node_id)
+                        if saved is not None:
+                            result = ModuleResult(module=current_module, target=current_target,
+                                                  data=saved.get("data") or [], stats=saved.get("stats") or {})
+                        else:
+                            self._running = asyncio.ensure_future(self.run_module(current_module))
+                            result = await self._running
                     finally:
+                        self._running = None
                         self.config.target = original_target
 
                     if result:
@@ -272,7 +266,7 @@ class ScanScheduler:
                         if current_module not in all_results:
                             all_results[current_module] = result.to_dict()
                         else:
-                            all_results[current_module]["data"].extend(result.data)
+                            all_results[current_module].setdefault("data", []).extend(result.data)
 
                         # Extract new targets for downstream
                         new_targets = self._extract_downstream_targets(current_module, result.data)
@@ -289,15 +283,16 @@ class ScanScheduler:
                             for nt in new_targets:
                                 queue.append((ds, nt))
 
-                except KeyboardInterrupt:
-                    self.logger.warning("Scan interrupted by user.")
-                    await self.db.update_scan_status(self._scan_id, "interrupted")
-                    interrupted = True
+                except asyncio.CancelledError:
+                    if not self.interrupted:  # the whole program is being cancelled
+                        raise
+                    self._keep_partial(current_module, all_results)
                     break
                 except Exception as e:
                     self.logger.error(
                         f"Module '{current_module}' failed on {current_target}: {e}"
                     )
+                    self._keep_partial(current_module, all_results)
                     if current_module not in all_results:
                         all_results[current_module] = {"error": str(e)}
         finally:
@@ -307,14 +302,13 @@ class ScanScheduler:
         self.duration = total_duration
 
         # Update scan status
-        if not interrupted:
-            await self.db.update_scan_status(self._scan_id, "completed")
+        await self.db.update_scan_status(self._scan_id, "interrupted" if self.interrupted else "completed")
 
         if getattr(self.logger, "pipe_mode", False):
             # Normal runs end with the summary panel; pipe mode has no panel.
             self.logger.success(f"Scan complete in {total_duration}s | Scan ID: [bold]{self._scan_id}[/bold]")
 
-        if self.config.ai_triage:
+        if self.config.ai_triage and not self.interrupted:
             self.logger.module_header("AI Triage Analysis")
             ai, provider_name = self._select_ai_provider()
             if ai is None:
@@ -442,7 +436,7 @@ class ScanScheduler:
                 await self.db.save_result(
                     self._scan_id,
                     module_name,
-                    result.to_dict(),
+                    {**result.to_dict(), "node": self.config.target},
                 )
 
             return result
@@ -460,7 +454,7 @@ class ScanScheduler:
         if self._scan_id:
             await self.db.update_scan_status(self._scan_id, "paused")
             self.logger.info(
-                f"Scan paused. Resume with: falsealarm --resume {self._scan_id}"
+                f"Scan paused. Resume with: falsealarm scan --resume {self._scan_id}"
             )
             return self._scan_id
         return ""
@@ -479,7 +473,7 @@ class ScanScheduler:
             self.logger.error(f"Scan '{scan_id}' not found.")
             return {}
 
-        if scan["status"] not in ("paused", "interrupted"):
+        if scan["status"] not in ("paused", "interrupted", "running"):
             self.logger.warning(
                 f"Scan '{scan_id}' has status '{scan['status']}', "
                 "cannot resume."
@@ -488,36 +482,9 @@ class ScanScheduler:
 
         self._scan_id = scan_id
         await self.db.update_scan_status(scan_id, "running")
-
-        # Get already completed modules
-        progress = await self.db.get_progress(scan_id)
-        completed_modules = {p["module"] for p in progress}
-
-        # Run remaining modules
-        modules_to_run = self._resolve_modules()
-        remaining = [m for m in modules_to_run if m not in completed_modules]
-
-        self.logger.info(
-            f"Resuming scan {scan_id} — "
-            f"{len(completed_modules)} done, {len(remaining)} remaining"
-        )
-
-        all_results = {}
-
-        # Load existing results
-        existing = await self.db.get_results(scan_id)
-        for r in existing:
-            if "data" in r:
-                all_results[r["module"]] = r["data"]
-
-        # Run remaining
-        for module_name in remaining:
-            try:
-                result = await self.run_module(module_name)
-                if result:
-                    all_results[module_name] = result.to_dict()
-            except Exception as e:
-                self.logger.error(f"Module '{module_name}' failed: {e}")
-
-        await self.db.update_scan_status(scan_id, "completed")
-        return all_results
+        for row in await self.db.get_results(scan_id):
+            saved = row.get("data")
+            if isinstance(saved, dict) and saved.get("node"):
+                self._finished[f"{row['module']}:{saved['node']}"] = saved
+        self.logger.info(f"Resuming scan {scan_id}: {len(self._finished)} step(s) already done.")
+        return await self.run()

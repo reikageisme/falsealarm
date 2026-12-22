@@ -90,6 +90,7 @@ subfinder -d example.com | falsealarm --pipe -m httpprobe -o live.jsonl -f jsonl
 
 ```bash
 falsealarm templates update                       # clone/update nuclei-templates
+falsealarm scan -u https://target.example -m vulnscan -T auto   # templates that fit the target
 falsealarm templates validate ~/.falsealarm/nuclei-templates/http
 
 falsealarm scan -u https://example.com -m vulnscan \

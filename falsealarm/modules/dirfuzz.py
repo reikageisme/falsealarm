@@ -285,6 +285,7 @@ class DirFuzzModule(BaseModule):
             if ua:
                 cmd += ["-ua", ua]
 
+            process = None
             try:
                 process = await asyncio.create_subprocess_exec(
                     *cmd,
@@ -349,10 +350,13 @@ class DirFuzzModule(BaseModule):
                     self.logger.error(f"Go engine failed: {stderr.decode()}")
             except OSError as e:
                 self.logger.warning(f"Could not execute Go binary (OS Policy/AV blocking?): {e}")
+            finally:
+                if process is not None and process.returncode is None:  # scan stopped
+                    process.kill()
 
             self.logger.warning("Falling back to Python Async Engine...")
         else:
-            self.logger.warning("Go binary not found. Running in Python Async Engine fallback mode...")
+            self.logger.debug("Using the Python engine (the optional Go engine is not used).")
 
         mode_str = "Parameter Fuzzing" if has_fuzz else "Directory Fuzzing"
         self.logger.info(f"Starting {mode_str} with {len(paths_to_test)} payloads on {target}...")

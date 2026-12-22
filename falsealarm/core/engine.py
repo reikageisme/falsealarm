@@ -214,6 +214,7 @@ class AsyncEngine:
             "redirect_url": None,
         }
 
+        keep_bytes = kwargs.pop("keep_bytes", False)
         max_retries = 2
         backoff_times = [0.5, 1.5]
 
@@ -269,6 +270,7 @@ class AsyncEngine:
                     # Cap body reads so a huge/streamed response can't exhaust
                     # memory; most detection only needs the first couple of MB.
                     body = ""
+                    raw = b""
                     try:
                         # read(n) returns whatever has arrived so far, not n
                         # bytes, so keep reading until EOF or the cap.
@@ -303,6 +305,8 @@ class AsyncEngine:
                         {
                             "status": response.status,
                             "headers": dict(response.headers),
+                            # dict() above keeps only one Set-Cookie header.
+                            "cookies": list(response.cookies),
                             "body": body,
                             "content_length": len(body),
                             "title": title,
@@ -311,6 +315,8 @@ class AsyncEngine:
                         }
                     )
 
+                    if keep_bytes:
+                        result["raw"] = raw
                     self.stats.statuses[response.status] += 1
                     self.stats.bytes += len(body)
 

@@ -53,10 +53,28 @@ class OutputManager:
             filepath: Output file path. Use ``"-"`` to write to stdout.
             fmt: 'json', 'jsonl', 'csv', 'table', 'txt', or 'sarif'.
         """
+        if fmt == "sarif":
+            # Code scanning wants problems, not every page and header we saw.
+            from falsealarm.core.findings import collect_findings
+
+            findings = collect_findings(data) if isinstance(data, dict) else []
+            await OutputManager.export_sarif([
+                {
+                    "_module": f.module,
+                    "vuln_id": f.finding_id,
+                    "name": f.title,
+                    "severity": f.severity,
+                    "url": f.location,
+                    "description": ". ".join(x for x in (f.title, f.detail, *f.evidence) if x),
+                }
+                for f in findings
+            ], filepath)
+            return
+
         # Normalize data to a flat list of records.
         data = OutputManager.flatten(data)
 
-        if not data and fmt != "sarif":
+        if not data:
             return
 
         # Stream to stdout when the caller asks for "-" (pipe friendly).
@@ -78,8 +96,6 @@ class OutputManager:
             await OutputManager.export_csv(data, filepath)
         elif fmt == "txt":
             await OutputManager.export_txt(data, filepath)
-        elif fmt == "sarif":
-            await OutputManager.export_sarif(data, filepath)
         else:
             # Default to JSON
             await OutputManager.export_json(data, filepath)
@@ -204,6 +220,9 @@ class OutputManager:
                 }
             ],
         }
+        if filepath == "-":
+            print(json.dumps(sarif, ensure_ascii=False))
+            return
         await OutputManager.export_json(sarif, filepath)
 
     @staticmethod

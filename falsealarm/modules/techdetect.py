@@ -24,6 +24,32 @@ class TechDetectModule(BaseModule):
             self.logger.error(f"Failed to load tech signatures: {e}")
             return {}
 
+    def detect(self, response: dict) -> list[str]:
+        """Names of the technologies one response gives away."""
+        headers = {k.lower(): v.lower() for k, v in (response.get("headers") or {}).items()}
+        cookies = [c.lower() for c in response.get("cookies") or []]
+        body = (response.get("body") or "").lower()
+
+        def matches(tech: dict) -> bool:
+            if any(n.lower() in headers and v.lower() in headers[n.lower()]
+                   for n, v in tech.get("headers", {}).items()):
+                return True
+            # Whole names (or a prefix up to "_"): "session" must not match PHPSESSID.
+            if any(c == k.lower() or c.startswith(k.lower() + "_") for k in tech.get("cookies", []) for c in cookies):
+                return True
+            if any(sig.lower() in body for sig in tech.get("html", [])):
+                return True
+            return any(
+                re.search(rf"""<meta[^>]*name=["']{name}["'][^>]*content=["'][^"']*{value}""", body, re.I)
+                for name, value in tech.get("meta", {}).items()
+            )
+
+        return [name for name, tech in self.signatures.items() if matches(tech)]
+
+    def template_tags(self, response: dict) -> set[str]:
+        """Nuclei tags for the technologies found in *response*."""
+        return {tag for name in self.detect(response) for tag in self.signatures[name].get("tags", [])}
+
     async def run(self, target: str) -> ModuleResult:
         self._start_timer()
         results: list[dict[str, Any]] = []
@@ -37,54 +63,11 @@ class TechDetectModule(BaseModule):
             if response.get("error"):
                 return self._make_result(target, results, stats)
 
-            headers = {k.lower(): v for k, v in response.get("headers", {}).items()}
-            body = response.get("body", "")
-
-            # Simple cookie extraction from headers
-            cookies = headers.get("set-cookie", "")
-
-            detected = []
-
-            for tech_name, tech_data in self.signatures.items():
-                is_detected = False
-
-                # Check Headers
-                if "headers" in tech_data:
-                    for h_name, h_val in tech_data["headers"].items():
-                        if h_name.lower() in headers:
-                            if h_val.lower() in headers[h_name.lower()].lower():
-                                is_detected = True
-                                break
-
-                # Check Cookies
-                if not is_detected and "cookies" in tech_data:
-                    for cookie in tech_data["cookies"]:
-                        if cookie.lower() in cookies.lower():
-                            is_detected = True
-                            break
-
-                # Check HTML (body)
-                if not is_detected and "html" in tech_data:
-                    for html_sig in tech_data["html"]:
-                        if html_sig.lower() in body.lower():
-                            is_detected = True
-                            break
-
-                # Check Meta tags
-                if not is_detected and "meta" in tech_data:
-                    for m_name, m_val in tech_data["meta"].items():
-                        # Basic regex to find meta tags
-                        pattern = re.compile(f'<meta[^>]*name=["\']{m_name}["\'][^>]*content=["\']([^"\']*{m_val}[^"\']*)["\']', re.IGNORECASE)
-                        if pattern.search(body):
-                            is_detected = True
-                            break
-
-                if is_detected:
-                    detected.append({
-                        "name": tech_name,
-                        "category": tech_data.get("category", "Unknown")
-                    })
-                    stats["technologies_found"] += 1
+            detected = [
+                {"name": name, "category": self.signatures[name].get("category", "Unknown")}
+                for name in self.detect(response)
+            ]
+            stats["technologies_found"] = len(detected)
 
             if detected:
                 results.append({

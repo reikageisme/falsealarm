@@ -23,10 +23,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`xss` module.** Reflected XSS in HTML, attributes, URLs and scripts, reported
   only when the parsed page proves that the input changed its structure.
 - GET endpoints with parameters found in JavaScript are tested automatically.
+- `-T auto`: detect the target's technology and run the community templates that
+  fit it, plus those tagged `exposure` and `misconfig`.
 - `openredirect` recognises protocol-relative and backslash redirects.
 - `tests/lab`: a small vulnerable site with safe twins, scanned end to end in CI.
 
+### Fixed
+- Ctrl+C threw away all results, and on Python 3.10 the program then hung. The
+  scan now stops, prints and saves what it found; a second Ctrl+C quits.
+- `--resume` ran every module against the start URL only. It now continues the
+  pipeline where it stopped and writes the same reports as a normal scan.
+- SARIF listed every page and service as a result. It now contains findings only.
+- `favicon` hashed decoded text, so hashes of real icons never matched Shodan.
+- `tech` no longer mistakes any cookie containing "session" for Flask or any page
+  mentioning Jenkins for Jenkins, and sees every cookie a response sets.
+- A module that fails midway keeps the findings it had already confirmed.
+- The Go engine process is stopped together with the scan.
+
 ### Changed
+- The scan database, which holds session cookies, is readable only by its owner.
 - `crawl` and `xss` are part of `--depth deep` and `-A`.
 - `openredirect` tests the parameters a URL already has, and the usual parameter
   names only on pages without any.

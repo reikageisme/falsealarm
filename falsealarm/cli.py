@@ -183,7 +183,7 @@ def run_scan(
     notify_webhook: Optional[str] = typer.Option(None, "--notify-webhook", help="Discord/Slack incoming webhook URL"),
     telegram_token: Optional[str] = typer.Option(None, "--telegram-token", help="Telegram bot token (with --notify-type telegram)"),
     telegram_chat_id: Optional[str] = typer.Option(None, "--telegram-chat-id", help="Telegram chat/channel ID (with --notify-type telegram)"),
-    templates: Optional[str] = typer.Option(None, "-T", "--templates", help="vulnscan: template files/dirs, comma-separated (nuclei templates supported; 'bundled' = built-in)"),
+    templates: Optional[str] = typer.Option(None, "-T", "--templates", help="vulnscan: template files/dirs, comma-separated (nuclei templates supported; 'auto' = community templates that fit the target, 'bundled' = built-in)"),
     tags: Optional[str] = typer.Option(None, "--tags", help="vulnscan: only run templates with these tags (comma-separated)"),
     exclude_tags: Optional[str] = typer.Option(None, "--exclude-tags", help="vulnscan: skip templates with these tags (dos,fuzz are skipped by default)"),
     severity: Optional[str] = typer.Option(None, "-s", "--severity", help="vulnscan: only run these severities (info,low,medium,high,critical)"),
@@ -240,9 +240,24 @@ def run_scan(
                 template_opts=template_opts, ui_opts=ui_opts, cli_opts=cli_opts, no_config=no_config,
             )
         )
-    except KeyboardInterrupt:
-        print("\n[!] Scan interrupted by user.")
+    except (KeyboardInterrupt, asyncio.CancelledError):
+        print("\n[!] Scan interrupted by user.", file=sys.stderr)
         sys.exit(130)
+
+
+def _on_interrupt(callback) -> None:
+    """Call *callback* inside the running event loop on every Ctrl+C."""
+    import signal
+
+    loop = asyncio.get_running_loop()
+    try:
+        loop.add_signal_handler(signal.SIGINT, callback)
+    except (NotImplementedError, RuntimeError, ValueError):  # Windows, or not the main thread
+        try:
+            signal.signal(signal.SIGINT, lambda *_: loop.call_soon_threadsafe(callback))
+        except ValueError:
+            pass
+
 
 async def _run_scan(
     url: Optional[str], target_list: Optional[str], config_file: Optional[str], profile: str,
@@ -390,21 +405,12 @@ async def _run_scan(
         restored = ScanConfig.from_dict(scan.get("config", {}))
         restored.target = scan["target"]
         restored.resume = config.resume
-        restored.silent = silent
-        restored.verbose = verbose
-        engine = AsyncEngine(restored)
-        scheduler = ScanScheduler(config=restored, engine=engine, db=db, logger=logger)
-        try:
-            scan_results = await scheduler.resume(config.resume)
-            if output:
-                await OutputManager.export(scan_results, output, format_type)
-            if report:
-                from falsealarm.core.report import PentestReport
-                await PentestReport.export(scan["target"], scan_results, report)
-        finally:
-            await engine.close()
-            await db.close()
-        return
+        restored.silent, restored.verbose = silent, verbose
+        # Credentials may have expired since: ones given now replace the old.
+        restored.headers = config.headers or restored.headers
+        restored.cookie = config.cookie or restored.cookie
+        config = restored
+        targets = [scan["target"]]
 
     # Apply the scope guard to the explicit targets too (not just discovered ones).
     from falsealarm.core.scope import ScopeGuard
@@ -424,7 +430,27 @@ async def _run_scan(
     gate_failed = False
     _print_lock = asyncio.Lock()
 
+    # First Ctrl+C: stop scanning, but still print and save what was found.
+    # Second Ctrl+C: quit now.
+    running: set[ScanScheduler] = set()
+    interrupts = 0
+    main_task = asyncio.current_task()
+
+    def _interrupt() -> None:
+        nonlocal interrupts
+        interrupts += 1
+        if interrupts > 1 and main_task is not None:
+            main_task.cancel()
+            return
+        logger.warning("Stopping. Saving what was found so far (Ctrl+C again to quit now)...")
+        for active in running:
+            active.stop()
+
+    _on_interrupt(_interrupt)
+
     async def _scan_one(current_target: str, tlogger: "FalseAlarmLogger") -> bool:
+        if interrupts:
+            return False
         if len(targets) > 1 and not silent and tlogger is logger:
             logger.console.print(f"\n[bold yellow]>>> Scanning Target: {current_target} <<<[/bold yellow]")
 
@@ -434,12 +460,15 @@ async def _run_scan(
         engine = AsyncEngine(target_config)
         scheduler = ScanScheduler(config=target_config, engine=engine, db=db, logger=tlogger)
         local_gate = False
+        running.add(scheduler)
         try:
-            scan_results = await scheduler.run()
+            scan_results = await (scheduler.resume(config.resume) if config.resume else scheduler.run())
+            running.discard(scheduler)
 
             # Diff against the previous completed scan of this target, and
             # optionally push a notification with what changed.
-            if target_config.diff or target_config.notify_type:
+            # A stopped scan is incomplete: a diff would call the rest "resolved".
+            if (target_config.diff or target_config.notify_type) and not scheduler.interrupted:
                 from falsealarm.core.diff import diff_scan_results, format_diff_summary
 
                 previous = await db.get_last_completed_scan(
@@ -515,6 +544,9 @@ async def _run_scan(
                 print_module_views(tlogger.console, scan_results)
                 findings = print_summary(tlogger.console, current_target, scan_results, engine.stats, saved,
                                          scheduler.duration, scheduler.scan_id)
+                if scheduler.interrupted:
+                    tlogger.warning("The scan was stopped early: these results are incomplete. "
+                                    f"Continue with: falsealarm scan --resume {scheduler.scan_id}")
             else:
                 findings = collect_findings(scan_results)
                 for path in saved:
@@ -536,30 +568,33 @@ async def _run_scan(
                         logger.console.file.flush()
         return local_gate
 
-    if parallel > 1:
-        # Concurrent targets: no shared live dashboard; each gets a buffered
-        # logger flushed atomically on completion.
-        sem = asyncio.Semaphore(parallel)
+    try:
+        if parallel > 1:
+            # Concurrent targets: no shared live dashboard; each gets a buffered
+            # logger flushed atomically on completion.
+            sem = asyncio.Semaphore(parallel)
 
-        async def _guarded(t: str) -> bool:
-            async with sem:
-                return await _scan_one(t, FalseAlarmLogger.buffered(verbose=verbose))
+            async def _guarded(t: str) -> bool:
+                async with sem:
+                    return await _scan_one(t, FalseAlarmLogger.buffered(verbose=verbose))
 
-        if not silent:
-            logger.info(f"Scanning {len(targets)} targets, {parallel} at a time…")
-        gate_results = await asyncio.gather(*(_guarded(t) for t in targets if t), return_exceptions=True)
-        for res in gate_results:
-            if isinstance(res, Exception):
-                logger.error(f"Target scan failed: {res}")
-            elif res:
-                gate_failed = True
-    else:
-        for current_target in targets:
-            if current_target and await _scan_one(current_target, logger):
-                gate_failed = True
+            if not silent:
+                logger.info(f"Scanning {len(targets)} targets, {parallel} at a time…")
+            gate_results = await asyncio.gather(*(_guarded(t) for t in targets if t), return_exceptions=True)
+            for res in gate_results:
+                if isinstance(res, Exception):
+                    logger.error(f"Target scan failed: {res}")
+                elif res:
+                    gate_failed = True
+        else:
+            for current_target in targets:
+                if current_target and await _scan_one(current_target, logger):
+                    gate_failed = True
+    finally:
+        await db.close()
 
-    await db.close()
-
+    if interrupts:
+        raise typer.Exit(130)
     if gate_failed:
         threshold = (ui_opts or {}).get("fail_on")
         if not silent:
@@ -600,7 +635,9 @@ def templates_update(
     except subprocess.CalledProcessError as e:
         console.print(f"[red][!] git failed: {e}[/red]")
         raise typer.Exit(1)
-    console.print(f"[green][+] Templates ready.[/green] Use: falsealarm scan -u <url> -m vulnscan -T {os.path.join(destination, 'http')}")
+    console.print("[green][+] Templates ready.[/green] Use: falsealarm scan -u <url> -m vulnscan -T auto")
+    console.print("    auto picks the ones that fit the target. To run all of them: "
+                  f"-T {os.path.join(destination, 'http')}", soft_wrap=True)
 
 
 @templates_app.command(name="validate")

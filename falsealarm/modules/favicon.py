@@ -48,13 +48,16 @@ class FaviconModule(BaseModule):
             self.logger.debug(f"Favicon link discovery failed: {e}")
 
         try:
-            resp = await self.engine.get(favicon_url)
+            resp = await self.engine.get(favicon_url, keep_bytes=True)
             if resp.get("error") or resp.get("status") != 200:
                 self.logger.debug(f"No favicon at {favicon_url} (status {resp.get('status')})")
                 return self._make_result(target, results, stats)
 
-            raw = resp.get("body", "")
-            favicon_bytes = raw.encode("utf-8", errors="replace") if isinstance(raw, str) else raw
+            # Hash the bytes as sent: a decoded icon has a different hash.
+            favicon_bytes = resp.get("raw") or b""
+            if not favicon_bytes or favicon_bytes.lstrip()[:9].lower().startswith((b"<!doctype", b"<html")):
+                self.logger.debug(f"{favicon_url} is a page, not an icon")
+                return self._make_result(target, results, stats)
 
             mmh3_value = mmh3_hash(favicon_bytes)
             sha256 = hashlib.sha256(favicon_bytes).hexdigest()

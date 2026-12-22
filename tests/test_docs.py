@@ -42,6 +42,8 @@ def _commands(text: str):
 def test_readme_describes_the_current_version():
     # Failing here means: rewrite the README for this release.
     assert f"## What's new in v{__version__}\n" in README
+    # The version is part of the badge URL, so no image cache can show an old one.
+    assert f"badge/pypi-v{__version__}-" in README
 
 
 def test_changelog_has_the_current_version():

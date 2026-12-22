@@ -44,6 +44,10 @@ class Database:
         await self._conn.execute("PRAGMA journal_mode=WAL")
         await self._conn.execute("PRAGMA foreign_keys=ON")
         await self._create_tables()
+        try:  # saved scans hold their settings, session cookies included
+            os.chmod(self.db_path, 0o600)
+        except OSError:
+            pass
 
     async def _create_tables(self) -> None:
         """Create database tables if they don't exist."""

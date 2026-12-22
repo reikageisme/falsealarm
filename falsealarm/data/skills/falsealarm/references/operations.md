@@ -56,6 +56,7 @@ Current depth profiles are:
 | `-A` / `--depth insane` | deep plus `dns`, `subdomain`, `portscan` | Full active reconnaissance |
 
 `vulnscan` runs nuclei HTTP templates: `falsealarm templates update`, then
+`-T auto` (templates that fit the detected technology), or
 `-T ~/.falsealarm/nuclei-templates/http` with `--tags`, `-s/--severity`,
 `--exclude-tags`. Check coverage with `falsealarm templates validate <dir>`.
 
